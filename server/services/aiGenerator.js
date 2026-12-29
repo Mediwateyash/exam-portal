@@ -252,21 +252,37 @@ Output ONLY a single valid JSON object with no markdown prose, no comments, and 
 ${notesSection}`;
 }
 
-async function callGemini({ apiKey, model = 'gemini-3.5-flash-lite', prompt, inlinePart = null, jsonMode = false }) {
-  const resolvedKey = (apiKey || process.env.GEMINI_API_KEY || '').trim();
-  const resolvedModel = (model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent`;
+const GEMINI_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash'];
 
-  const parts = [{ text: prompt }];
-  if (inlinePart) {
-    parts.push({
-      inline_data: {
-        mime_type: inlinePart.mimeType,
-        data: inlinePart.data
-      }
-    });
-  }
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
 
+function isRetryableGeminiError(status, message = '') {
+  if ([429, 500, 502, 503, 504].includes(status)) return true;
+  const lower = String(message).toLowerCase();
+  return (
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('unavailable') ||
+    lower.includes('try again') ||
+    lower.includes('rate limit') ||
+    lower.includes('quota')
+  );
+}
+
+function isModelUnavailableError(status, message = '') {
+  if (status === 404) return true;
+  const lower = String(message).toLowerCase();
+  return (
+    lower.includes('no longer available') ||
+    lower.includes('not found') ||
+    lower.includes('deprecated')
+  );
+}
+
+async function callSingleGeminiModel({ apiKey, model, parts, jsonMode }) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const body = {
     contents: [{ role: 'user', parts }],
     ...(jsonMode ? { generationConfig: { responseMimeType: 'application/json' } } : {})
@@ -276,7 +292,7 @@ async function callGemini({ apiKey, model = 'gemini-3.5-flash-lite', prompt, inl
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-goog-api-key': resolvedKey
+      'x-goog-api-key': apiKey
     },
     body: JSON.stringify(body)
   });
@@ -284,7 +300,9 @@ async function callGemini({ apiKey, model = 'gemini-3.5-flash-lite', prompt, inl
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const msg = data?.error?.message || `Gemini API failed with status ${response.status}`;
-    throw new Error(msg);
+    const err = new Error(msg);
+    err.status = response.status;
+    throw err;
   }
 
   const text = data?.candidates?.[0]?.content?.parts
@@ -297,6 +315,62 @@ async function callGemini({ apiKey, model = 'gemini-3.5-flash-lite', prompt, inl
   }
 
   return text;
+}
+
+async function callGemini({ apiKey, model = 'gemini-3.5-flash-lite', prompt, inlinePart = null, jsonMode = false }) {
+  const resolvedKey = (apiKey || process.env.GEMINI_API_KEY || '').trim();
+  const primaryModel = (model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+
+  const parts = [{ text: prompt }];
+  if (inlinePart) {
+    parts.push({
+      inline_data: {
+        mime_type: inlinePart.mimeType,
+        data: inlinePart.data
+      }
+    });
+  }
+
+  // Try the selected model first, then fall back to other active Gemini models on temporary spikes
+  const candidateModels = [
+    primaryModel,
+    ...GEMINI_FALLBACK_MODELS.filter(m => m !== primaryModel)
+  ];
+
+  let lastError = null;
+
+  for (let i = 0; i < candidateModels.length; i++) {
+    const candidate = candidateModels[i];
+    const maxAttempts = i === 0 ? 2 : 1; // retry primary once after brief delay
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await callSingleGeminiModel({
+          apiKey: resolvedKey,
+          model: candidate,
+          parts,
+          jsonMode
+        });
+      } catch (err) {
+        lastError = err;
+        const retryable = isRetryableGeminiError(err.status, err.message);
+        const modelGone = isModelUnavailableError(err.status, err.message);
+
+        if (!retryable && !modelGone) {
+          // Real error (e.g. invalid API key, bad request) — fail immediately
+          throw err;
+        }
+
+        console.warn(`Gemini model "${candidate}" attempt ${attempt} failed (${err.status || 'err'}): ${err.message}`);
+
+        if (retryable && attempt < maxAttempts) {
+          await sleep(1500);
+        }
+      }
+    }
+  }
+
+  throw lastError || new Error('All Gemini models are temporarily unavailable. Please try again in a moment.');
 }
 
 async function callOpenAI({ apiKey, model = 'gpt-4o-mini', prompt, jsonMode = false }) {
