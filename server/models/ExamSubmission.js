@@ -55,6 +55,28 @@ const ExamSubmissionSchema = new mongoose.Schema({
     type: Number,
     default: 1
   },
+  completed_modules: {
+    type: [{
+      module_id: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Module',
+        required: true
+      },
+      submitted_at: { type: Date, default: Date.now },
+      score: { type: Number, default: 0 },
+      total_marks: { type: Number, default: 0 },
+      percentage: { type: Number, default: 0 },
+      attempted_count: { type: Number, default: 0 },
+      total_questions: { type: Number, default: 0 },
+      status: { type: String, enum: ['submitted', 'graded'], default: 'submitted' }
+    }],
+    default: []
+  },
+  module_started_at: {
+    type: Map,
+    of: Date,
+    default: {}
+  },
   location: {
     latitude: Number,
     longitude: Number,

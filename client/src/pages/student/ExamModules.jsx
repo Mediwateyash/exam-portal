@@ -83,6 +83,7 @@ export default function ExamModules() {
   const modules = data?.modules || [];
   const submission = data?.submission || null;
   const overall = data?.overall_progress || {};
+  const hasAnyResult = Boolean(data?.has_any_result);
   const attemptNum = submission?.attempt_number || 1;
   const isCompleted = submission && (submission.submitted_at || submission.status === 'submitted' || submission.status === 'graded');
 
@@ -163,36 +164,22 @@ export default function ExamModules() {
             </div>
           </div>
 
-          {/* Action on Header: Full Exam Button or Results */}
+          {/* Action on Header: Results or Reattempt (no "Start All Modules" button) */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', minWidth: '220px' }}>
-            <Link
-              to={`/exam/${exam.id}/instructions`}
-              className="btn btn-primary btn-lg"
-              style={{
-                background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                boxShadow: '0 4px 14px rgba(37, 99, 235, 0.4)',
-                textAlign: 'center',
-                justifyContent: 'center',
-                width: '100%'
-              }}
-            >
-              <Play size={17} />
-              Take All Modules (Full Exam)
-            </Link>
-
-            {submission?.id && (
+            {hasAnyResult && submission?.id && (
               <Link
                 to={`/student/results/${submission.id}`}
-                className="btn btn-secondary"
+                className="btn btn-primary btn-lg"
                 style={{
-                  background: 'rgba(255, 255, 255, 0.12)',
-                  color: '#ffffff',
-                  border: '1px solid rgba(255, 255, 255, 0.2)',
+                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                  boxShadow: '0 4px 14px rgba(37, 99, 235, 0.4)',
                   textAlign: 'center',
-                  justifyContent: 'center'
+                  justifyContent: 'center',
+                  width: '100%'
                 }}
               >
-                View Latest Result
+                <Award size={17} />
+                {isCompleted ? 'View Full Result' : 'View Result So Far'}
               </Link>
             )}
 
@@ -212,8 +199,25 @@ export default function ExamModules() {
                 }}
               >
                 <RotateCcw size={15} />
-                {reattempting ? 'Resetting...' : 'Reattempt Entire Exam'}
+                {reattempting ? 'Resetting...' : 'Reattempt Exam (Fresh)'}
               </button>
+            )}
+
+            {!hasAnyResult && (
+              <div style={{
+                background: 'rgba(255, 255, 255, 0.08)',
+                border: '1px solid rgba(255, 255, 255, 0.16)',
+                borderRadius: '10px',
+                padding: '0.85rem 1rem',
+                fontSize: '0.8125rem',
+                color: '#cbd5e1',
+                lineHeight: '1.5'
+              }}>
+                <strong style={{ color: '#ffffff', display: 'block', marginBottom: '0.2rem' }}>
+                  Pick one module below
+                </strong>
+                Each module runs separately. Results combine on your final scorecard.
+              </div>
             )}
           </div>
         </div>
@@ -225,8 +229,8 @@ export default function ExamModules() {
           borderTop: '1px solid rgba(255, 255, 255, 0.12)'
         }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginBottom: '0.5rem', color: '#94a3b8' }}>
-            <span>Module Completion Progress: <strong>{overall.completed_modules || 0} of {overall.total_modules || modules.length} Modules</strong></span>
-            <span style={{ color: '#60a5fa', fontWeight: '700' }}>{overall.percent_completed || 0}% Questions Answered</span>
+            <span>Module Completion Progress: <strong>{overall.completed_modules || 0} of {overall.total_modules || modules.length} Modules Submitted</strong></span>
+            <span style={{ color: '#60a5fa', fontWeight: '700' }}>{overall.percent_completed || 0}% Complete</span>
           </div>
           <div style={{ width: '100%', height: '8px', background: 'rgba(255, 255, 255, 0.15)', borderRadius: '4px', overflow: 'hidden' }}>
             <div style={{
@@ -393,30 +397,48 @@ export default function ExamModules() {
                     </div>
 
                     {/* Action Column on Module Card */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', minWidth: '180px', justifyContent: 'center' }}>
-                      <Link
-                        to={`/exam/${exam.id}/take?moduleId=${m.id}`}
-                        className="btn btn-primary"
-                        style={{
-                          background: isModCompleted
-                            ? 'linear-gradient(135deg, #059669, #047857)'
-                            : 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                          boxShadow: '0 3px 10px rgba(37, 99, 235, 0.25)',
-                          justifyContent: 'center',
-                          fontWeight: '700'
-                        }}
-                      >
-                        <Play size={16} />
-                        {isModCompleted ? 'Retake Module Exam' : isModInProgress ? 'Resume Module' : 'Start Module Exam'}
-                      </Link>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem', minWidth: '190px', justifyContent: 'center' }}>
+                      {isModCompleted ? (
+                        <>
+                          {submission?.id && (
+                            <Link
+                              to={`/student/results/${submission.id}?moduleId=${m.id}`}
+                              className="btn btn-success"
+                              style={{ justifyContent: 'center', fontWeight: '700' }}
+                            >
+                              <CheckCircle2 size={16} />
+                              View Module Result
+                            </Link>
+                          )}
+                          <div style={{ fontSize: '0.75rem', textAlign: 'center', color: '#047857', fontWeight: '700' }}>
+                            Score: {m.progress?.module_score || 0} / {m.stats?.total_marks || 0} ({m.progress?.module_percentage || 0}%)
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <Link
+                            to={`/exam/${exam.id}/instructions?moduleId=${m.id}`}
+                            className="btn btn-primary"
+                            style={{
+                              background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                              boxShadow: '0 3px 10px rgba(37, 99, 235, 0.25)',
+                              justifyContent: 'center',
+                              fontWeight: '700'
+                            }}
+                          >
+                            <Play size={16} />
+                            {isModInProgress ? 'Resume Module' : 'Start Module'}
+                          </Link>
 
-                      <Link
-                        to={`/exam/${exam.id}/instructions?moduleId=${m.id}`}
-                        className="btn btn-outline-secondary btn-sm"
-                        style={{ justifyContent: 'center' }}
-                      >
-                        Module Rules &amp; Info
-                      </Link>
+                          <Link
+                            to={`/exam/${exam.id}/instructions?moduleId=${m.id}`}
+                            className="btn btn-outline-secondary btn-sm"
+                            style={{ justifyContent: 'center' }}
+                          >
+                            Module Rules &amp; Info
+                          </Link>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

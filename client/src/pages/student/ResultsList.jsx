@@ -42,7 +42,7 @@ export default function ResultsList() {
     setError('');
     try {
       await api.reattemptExam(examId);
-      navigate(`/exam/${examId}/instructions`);
+      navigate(`/exam/${examId}/modules`);
     } catch (err) {
       setError(err.message || 'Failed to initialize reattempt.');
       setReattemptingId(null);
@@ -99,6 +99,8 @@ export default function ResultsList() {
           {results.map((res) => {
             const isGraded = res.status === 'graded';
             const isPassed = res.isPassed;
+            const isPartial = !res.is_fully_submitted && res.total_modules_count > 0;
+            const moduleResults = res.module_results || [];
 
             return (
               <div
@@ -106,90 +108,140 @@ export default function ResultsList() {
                 className="card card-hover"
                 style={{
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
+                  flexDirection: 'column',
+                  gap: '1rem',
                   padding: '1.5rem 1.75rem',
-                  flexWrap: 'wrap',
-                  gap: '1.25rem',
-                  borderLeft: isGraded
-                    ? (isPassed ? '5px solid #10b981' : '5px solid #ef4444')
-                    : '5px solid #f59e0b'
+                  borderLeft: isPartial
+                    ? '5px solid #3b82f6'
+                    : isGraded
+                      ? (isPassed ? '5px solid #10b981' : '5px solid #ef4444')
+                      : '5px solid #f59e0b'
                 }}
               >
-                <div style={{ flex: 1, minWidth: '280px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
-                    <span className={`badge ${
-                      isGraded
-                        ? (isPassed ? 'badge-success' : 'badge-danger')
-                        : 'badge-warning'
-                    }`}>
-                      {isGraded ? (isPassed ? 'Passed' : 'Needs Improvement') : 'Under Theory Review'}
-                    </span>
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '1.25rem'
+                }}>
+                  <div style={{ flex: 1, minWidth: '280px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
+                      <span className={`badge ${
+                        isPartial
+                          ? 'badge-primary'
+                          : isGraded
+                            ? (isPassed ? 'badge-success' : 'badge-danger')
+                            : 'badge-warning'
+                      }`}>
+                        {isPartial
+                          ? `${res.completed_modules_count}/${res.total_modules_count} Modules Submitted`
+                          : isGraded
+                            ? (isPassed ? 'Passed' : 'Needs Improvement')
+                            : 'Under Theory Review'}
+                      </span>
 
-                    <span className="badge badge-purple">
-                      Attempt #{res.attempt_number || 1}
-                    </span>
+                      <span className="badge badge-purple">
+                        Attempt #{res.attempt_number || 1}
+                      </span>
 
-                    <span style={{ fontSize: '0.8125rem', color: '#64748b' }}>
-                      Submitted: {new Date(res.submitted_at).toLocaleDateString()}
-                    </span>
-                  </div>
-
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0f172a', marginBottom: '0.35rem' }}>
-                    {res.exam_title}
-                  </h3>
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', fontSize: '0.8125rem', color: '#475569' }}>
-                    <span>
-                      Passing Mark: <strong>{res.passing_marks}</strong> / {res.total_marks}
-                    </span>
-                    <span>
-                      Attempted: <strong>{res.answered_questions}</strong> of {res.total_questions} Qs
-                    </span>
-                  </div>
-                </div>
-
-                {/* Score Summary Badge & Buttons */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '1.5rem', fontWeight: '800', color: '#0f172a', lineHeight: '1.1' }}>
-                      {res.score} <span style={{ fontSize: '1rem', color: '#64748b' }}>/ {res.total_marks}</span>
+                      <span style={{ fontSize: '0.8125rem', color: '#64748b' }}>
+                        Updated: {new Date(res.submitted_at).toLocaleDateString()}
+                      </span>
                     </div>
-                    <div style={{
-                      fontSize: '0.8125rem',
-                      fontWeight: '700',
-                      color: isGraded ? (isPassed ? '#059669' : '#dc2626') : '#d97706'
-                    }}>
-                      {res.percentage}% Score
+
+                    <h3 style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0f172a', marginBottom: '0.35rem' }}>
+                      {res.exam_title}
+                    </h3>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', fontSize: '0.8125rem', color: '#475569', flexWrap: 'wrap' }}>
+                      <span>
+                        Passing Mark: <strong>{res.passing_marks}</strong> / {res.total_marks}
+                      </span>
+                      <span>
+                        Attempted: <strong>{res.answered_questions}</strong> of {res.total_questions} Qs
+                      </span>
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button
-                      type="button"
-                      onClick={() => handleReattempt(res.exam_id)}
-                      disabled={reattemptingId === res.exam_id}
-                      className="btn btn-outline-warning"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        fontWeight: '700'
-                      }}
-                    >
-                      <RotateCcw size={15} />
-                      {reattemptingId === res.exam_id ? 'Retrying...' : 'Reattempt'}
-                    </button>
+                  {/* Score Summary Badge & Buttons */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'wrap' }}>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontSize: '1.5rem', fontWeight: '800', color: '#0f172a', lineHeight: '1.1' }}>
+                        {res.score} <span style={{ fontSize: '1rem', color: '#64748b' }}>/ {res.total_marks}</span>
+                      </div>
+                      <div style={{
+                        fontSize: '0.8125rem',
+                        fontWeight: '700',
+                        color: isPartial ? '#2563eb' : isGraded ? (isPassed ? '#059669' : '#dc2626') : '#d97706'
+                      }}>
+                        {res.percentage}% Overall
+                      </div>
+                    </div>
 
-                    <Link
-                      to={`/student/results/${res.submission_id}`}
-                      className="btn btn-primary"
-                    >
-                      View Result
-                      <ArrowRight size={16} />
-                    </Link>
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      {isPartial ? (
+                        <Link to={`/exam/${res.exam_id}/modules`} className="btn btn-outline-primary">
+                          Continue Modules
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleReattempt(res.exam_id)}
+                          disabled={reattemptingId === res.exam_id}
+                          className="btn btn-outline-warning"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.35rem',
+                            fontWeight: '700'
+                          }}
+                        >
+                          <RotateCcw size={15} />
+                          {reattemptingId === res.exam_id ? 'Retrying...' : 'Reattempt'}
+                        </button>
+                      )}
+
+                      <Link
+                        to={`/student/results/${res.submission_id}`}
+                        className="btn btn-primary"
+                      >
+                        View Result
+                        <ArrowRight size={16} />
+                      </Link>
+                    </div>
                   </div>
                 </div>
+
+                {/* Compact Module-Wise Chips */}
+                {moduleResults.length > 0 && (
+                  <div style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.5rem',
+                    borderTop: '1px solid #f1f5f9',
+                    paddingTop: '0.75rem'
+                  }}>
+                    {moduleResults.map((mr) => (
+                      <Link
+                        key={mr.module_id}
+                        to={`/student/results/${res.submission_id}?moduleId=${mr.module_id}`}
+                        style={{
+                          textDecoration: 'none',
+                          fontSize: '0.75rem',
+                          fontWeight: '600',
+                          padding: '0.3rem 0.65rem',
+                          borderRadius: '6px',
+                          background: mr.is_submitted ? '#f8fafc' : '#ffffff',
+                          border: `1px solid ${mr.is_submitted ? '#bfdbfe' : '#e2e8f0'}`,
+                          color: mr.is_submitted ? '#1e3a8a' : '#64748b'
+                        }}
+                      >
+                        M{mr.module_number}: {mr.title} — <strong>{mr.is_submitted ? `${mr.score}/${mr.total_marks} (${mr.percentage}%)` : 'Pending'}</strong>
+                      </Link>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}

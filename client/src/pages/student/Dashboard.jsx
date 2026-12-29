@@ -70,7 +70,7 @@ export default function StudentDashboard() {
     setError('');
     try {
       await api.reattemptExam(examId);
-      navigate(`/exam/${examId}/instructions`);
+      navigate(`/exam/${examId}/modules`);
     } catch (err) {
       setError(err.message || 'Failed to initialize reattempt.');
       setReattemptingId(null);
@@ -170,7 +170,8 @@ export default function StudentDashboard() {
           <div className="grid-2">
             {exams.map((exam) => {
               const isRegistered = !!exam.registration_status;
-              const isSubmitted = !!exam.submission_status;
+              const isSubmitted = Boolean(exam.is_fully_completed || exam.submission_status === 'submitted' || exam.submission_status === 'graded' || exam.submission_status === 'cancelled');
+              const isInProgress = !isSubmitted && (exam.submission_status === 'in_progress' || exam.has_any_module_submitted);
 
               return (
                 <div key={exam.id} className="card card-hover" style={{
@@ -186,9 +187,10 @@ export default function StudentDashboard() {
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                         <span className={`badge ${
                           isSubmitted ? 'badge-success' :
+                          isInProgress ? 'badge-warning' :
                           isRegistered ? 'badge-primary' : 'badge-secondary'
                         }`}>
-                          {isSubmitted ? 'Completed' : isRegistered ? 'Registered' : 'Available'}
+                          {isSubmitted ? 'Completed' : isInProgress ? `${exam.completed_modules_count || 0}/${exam.module_count || 0} Modules` : isRegistered ? 'Registered' : 'Available'}
                         </span>
                         {isSubmitted && exam.attempt_number && (
                           <span className="badge badge-purple">

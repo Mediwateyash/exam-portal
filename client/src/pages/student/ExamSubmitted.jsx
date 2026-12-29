@@ -154,8 +154,17 @@ export default function ExamSubmitted() {
 
             <div>
               <div style={{ color: '#64748b', fontSize: '0.75rem' }}>Attempted Questions</div>
-              <div style={{ fontWeight: '700', color: '#2563eb' }}>{submission?.attemptedQuestions || 0}</div>
+              <div style={{ fontWeight: '700', color: '#2563eb' }}>{submission?.attemptedQuestions || 0} / {submission?.totalQuestions || 0}</div>
             </div>
+
+            {submission?.totalModulesCount > 0 && (
+              <div>
+                <div style={{ color: '#64748b', fontSize: '0.75rem' }}>Module Progress</div>
+                <div style={{ fontWeight: '700', color: submission?.allModulesCompleted ? '#059669' : '#7c3aed' }}>
+                  {submission?.completedModulesCount || 0} of {submission?.totalModulesCount} Modules Submitted
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -174,35 +183,37 @@ export default function ExamSubmitted() {
             }}
           >
             <Layers size={18} />
-            Return to Exam Modules Hub
+            {submission?.allModulesCompleted ? 'Back to Module Desk' : 'Next Module (Module Desk)'}
           </Link>
 
           {submission?.id && (
             <Link
-              to={`/student/results/${submission.id}`}
+              to={`/student/results/${submission.id}${moduleId ? `?moduleId=${moduleId}` : ''}`}
               className="btn btn-secondary btn-lg"
               style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
             >
-              View Submitted Result
+              {submission?.allModulesCompleted ? 'View Full & Module-Wise Result' : 'View Module Result'}
               <ArrowRight size={17} />
             </Link>
           )}
 
-          <button
-            type="button"
-            onClick={handleReattempt}
-            disabled={isReattempting}
-            className="btn btn-outline-warning btn-lg"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              fontWeight: '700'
-            }}
-          >
-            <RotateCcw size={17} />
-            {isReattempting ? 'Preparing...' : 'Reattempt Entire Exam'}
-          </button>
+          {submission?.allModulesCompleted && (
+            <button
+              type="button"
+              onClick={handleReattempt}
+              disabled={isReattempting}
+              className="btn btn-outline-warning btn-lg"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+                fontWeight: '700'
+              }}
+            >
+              <RotateCcw size={17} />
+              {isReattempting ? 'Preparing...' : 'Reattempt Exam'}
+            </button>
+          )}
 
           <Link to="/student/results" className="btn btn-outline-secondary btn-lg">
             My Results History

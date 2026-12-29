@@ -45,7 +45,7 @@ export default function MyExams() {
     setError('');
     try {
       await api.reattemptExam(examId);
-      navigate(`/exam/${examId}/instructions`);
+      navigate(`/exam/${examId}/modules`);
     } catch (err) {
       setError(err.message || 'Failed to initialize reattempt.');
       setReattemptingId(null);
@@ -100,7 +100,8 @@ export default function MyExams() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {myExams.map((item) => {
-            const isSubmitted = !!item.submission_status;
+            const isSubmitted = Boolean(item.is_fully_completed || item.submission_status === 'submitted' || item.submission_status === 'graded' || item.submission_status === 'cancelled');
+            const isInProgress = !isSubmitted && (item.submission_status === 'in_progress' || item.has_any_module_submitted);
 
             return (
               <div
@@ -119,9 +120,9 @@ export default function MyExams() {
                 <div style={{ flex: 1, minWidth: '280px' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
                     <span className={`badge ${
-                      isSubmitted ? 'badge-success' : 'badge-primary'
+                      isSubmitted ? 'badge-success' : isInProgress ? 'badge-warning' : 'badge-primary'
                     }`}>
-                      {isSubmitted ? 'Submitted' : 'Ready to Start'}
+                      {isSubmitted ? 'Completed' : isInProgress ? `${item.completed_modules_count || 0}/${item.module_count || 0} Modules Done` : 'Ready to Start'}
                     </span>
 
                     {isSubmitted && item.attempt_number && (

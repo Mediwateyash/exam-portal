@@ -72,7 +72,7 @@ export default function ExamPaper() {
     }
     try {
       await api.reattemptExam(id);
-      navigate(`/exam/${id}/instructions`);
+      navigate(`/exam/${id}/modules`);
     } catch (err) {
       alert(err.message || 'Failed to initialize reattempt.');
     }
@@ -115,8 +115,12 @@ export default function ExamPaper() {
     }, 2500);
   };
 
-  // 1. Initialize Examination Session
+  // 1. Initialize Examination Session (always open Module Desk if no moduleId selected)
   useEffect(() => {
+    if (!moduleId) {
+      navigate(`/exam/${id}/modules`, { replace: true });
+      return;
+    }
     async function initExam() {
       try {
         const loc = await getClientLocation().catch(() => null);
@@ -144,7 +148,9 @@ export default function ExamPaper() {
           setAnswers(res.savedAnswers);
         }
       } catch (err) {
-        if (err.submissionId) {
+        if (err.moduleAlreadySubmitted) {
+          navigate(`/exam/${id}/modules`);
+        } else if (err.submissionId) {
           navigate(`/student/results/${err.submissionId}`);
         } else {
           setError(err.message || 'Failed to start examination.');
@@ -406,7 +412,7 @@ export default function ExamPaper() {
         language: answers[qId]?.language || 'javascript'
       }));
 
-      const res = await api.submitExam(id, formattedAnswers, 0, moduleId, false, clientLocationRef.current);
+      const res = await api.submitExam(id, formattedAnswers, 0, moduleId, Boolean(moduleId), clientLocationRef.current);
       setShowSubmitModal(false);
       if (document.fullscreenElement && document.exitFullscreen) {
         try { await document.exitFullscreen(); } catch (e) {}

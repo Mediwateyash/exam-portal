@@ -32,6 +32,10 @@ export default function ExamInstructions() {
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
+    if (!moduleId) {
+      navigate(`/exam/${id}/modules`, { replace: true });
+      return;
+    }
     async function loadInstructions() {
       try {
         const res = await api.getExamInstructions(id, moduleId);
@@ -47,7 +51,7 @@ export default function ExamInstructions() {
       }
     }
     loadInstructions();
-  }, [id, moduleId]);
+  }, [id, moduleId, navigate]);
 
   const isPreviousCompleted = latestSubmission && (
     latestSubmission.status === 'submitted' ||

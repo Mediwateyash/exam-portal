@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../services/api';
 import CodeEditor from '../../components/CodeEditor';
 import { 
@@ -12,17 +12,25 @@ import {
   AlertCircle,
   MessageSquare,
   XCircle,
-  RotateCcw
+  RotateCcw,
+  Layers
 } from 'lucide-react';
 
 export default function ViewResult() {
   const { submissionId } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialModuleFilter = searchParams.get('moduleId') || 'all';
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [isReattempting, setIsReattempting] = useState(false);
+  const [selectedModuleId, setSelectedModuleId] = useState(initialModuleFilter);
+
+  useEffect(() => {
+    setSelectedModuleId(searchParams.get('moduleId') || 'all');
+  }, [searchParams]);
 
   useEffect(() => {
     async function loadResult() {
@@ -50,7 +58,7 @@ export default function ViewResult() {
     setError('');
     try {
       await api.reattemptExam(examId);
-      navigate(`/exam/${examId}/instructions`);
+      navigate(`/exam/${examId}/modules`);
     } catch (err) {
       setError(err.message || 'Failed to initialize reattempt.');
       setIsReattempting(false);
@@ -78,9 +86,28 @@ export default function ViewResult() {
   const sub = data?.submission || {};
   const answers = data?.answers || [];
   const otherAttempts = data?.other_attempts || [];
+  const moduleResults = data?.module_results || [];
 
   const isGraded = sub.status === 'graded';
   const isPassed = sub.isPassed;
+  const isPartial = sub.is_fully_submitted === false;
+
+  const filteredAnswers = selectedModuleId === 'all'
+    ? answers
+    : answers.filter((a) => a.moduleId === selectedModuleId);
+
+  const activeModuleResult = selectedModuleId === 'all'
+    ? null
+    : moduleResults.find((mr) => mr.module_id === selectedModuleId) || null;
+
+  const handleSelectModule = (modId) => {
+    setSelectedModuleId(modId);
+    if (modId === 'all') {
+      setSearchParams({});
+    } else {
+      setSearchParams({ moduleId: modId });
+    }
+  };
 
   return (
     <div className="main-content" style={{ maxWidth: '960px' }}>
@@ -102,21 +129,33 @@ export default function ViewResult() {
             <ArrowLeft size={16} /> Back to Results History
           </Link>
 
-          <button
-            type="button"
-            onClick={handleReattempt}
-            disabled={isReattempting}
-            className="btn btn-warning btn-sm"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              fontWeight: '700'
-            }}
-          >
-            <RotateCcw size={15} />
-            {isReattempting ? 'Preparing Reattempt...' : 'Reattempt Exam'}
-          </button>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {sub.exam_id && (
+              <Link
+                to={`/exam/${sub.exam_id}/modules`}
+                className="btn btn-outline-primary btn-sm"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: '700' }}
+              >
+                <Layers size={15} />
+                Module Desk
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={handleReattempt}
+              disabled={isReattempting}
+              className="btn btn-warning btn-sm"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                fontWeight: '700'
+              }}
+            >
+              <RotateCcw size={15} />
+              {isReattempting ? 'Preparing Reattempt...' : 'Reattempt Exam'}
+            </button>
+          </div>
         </div>
 
         <div style={{
@@ -129,9 +168,11 @@ export default function ViewResult() {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
               <span className={`badge ${
-                isGraded ? (isPassed ? 'badge-success' : 'badge-danger') : 'badge-warning'
+                isPartial ? 'badge-primary' : isGraded ? (isPassed ? 'badge-success' : 'badge-danger') : 'badge-warning'
               }`}>
-                {isGraded ? (isPassed ? 'Passed' : 'Below Passing Marks') : 'Pending Theory Review'}
+                {isPartial
+                  ? `${sub.completed_modules_count || 0}/${sub.total_modules_count || moduleResults.length} Modules Submitted`
+                  : isGraded ? (isPassed ? 'Passed' : 'Below Passing Marks') : 'Pending Theory Review'}
               </span>
               <span className="badge badge-purple">
                 Attempt #{sub.attempt_number || 1}
@@ -141,7 +182,9 @@ export default function ViewResult() {
               {sub.exam_title}
             </h1>
             <p style={{ color: '#64748b', fontSize: '0.9375rem', marginTop: '0.2rem' }}>
-              Submitted on {sub.submitted_at ? new Date(sub.submitted_at).toLocaleString() : 'N/A'}
+              {sub.submitted_at
+                ? `Submitted on ${new Date(sub.submitted_at).toLocaleString()}`
+                : 'In Progress — Complete remaining modules from the Module Desk'}
             </p>
           </div>
         </div>
@@ -201,33 +244,36 @@ export default function ViewResult() {
         </div>
       )}
 
-      {/* Scorecard Hero Banner */}
+      {/* Scorecard Hero Banner (Full Overall Result) */}
       <div className="card" style={{
         padding: '2rem',
-        marginBottom: '2rem',
+        marginBottom: '1.75rem',
         background: '#ffffff',
         border: '1.5px solid #e2e8f0',
         boxShadow: 'var(--shadow-sm)'
       }}>
+        <div style={{ fontSize: '0.75rem', fontWeight: '800', color: '#2563eb', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: '0.75rem' }}>
+          Full Exam Result (All Modules Combined)
+        </div>
         <div style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
           gap: '1.5rem',
           alignItems: 'center'
         }}>
           <div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', textTransform: 'uppercase' }}>Your Score</div>
+            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', textTransform: 'uppercase' }}>Overall Score</div>
             <div style={{ fontSize: '2rem', fontWeight: '800', color: '#0f172a', lineHeight: '1.1' }}>
               {sub.score} <span style={{ fontSize: '1.125rem', color: '#64748b' }}>/ {sub.total_marks}</span>
             </div>
           </div>
 
           <div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', textTransform: 'uppercase' }}>Percentage</div>
+            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', textTransform: 'uppercase' }}>Overall Percentage</div>
             <div style={{
               fontSize: '2rem',
               fontWeight: '800',
-              color: isGraded ? (isPassed ? '#059669' : '#dc2626') : '#d97706',
+              color: isPartial ? '#2563eb' : isGraded ? (isPassed ? '#059669' : '#dc2626') : '#d97706',
               lineHeight: '1.1'
             }}>
               {sub.percentage}%
@@ -235,28 +281,117 @@ export default function ViewResult() {
           </div>
 
           <div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', textTransform: 'uppercase' }}>Passing Requirement</div>
-            <div style={{ fontSize: '1.125rem', fontWeight: '700', color: '#334155' }}>
-              {sub.passing_marks} Marks ({((sub.passing_marks / sub.total_marks) * 100).toFixed(0)}%)
+            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', textTransform: 'uppercase' }}>Modules Submitted</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0f172a' }}>
+              {sub.completed_modules_count || 0} / {sub.total_modules_count || moduleResults.length}
             </div>
           </div>
 
           <div>
-            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', textTransform: 'uppercase' }}>Evaluation Status</div>
-            <div style={{ fontSize: '0.9375rem', fontWeight: '700', color: isGraded ? '#059669' : '#d97706' }}>
-              {isGraded ? '✓ Complete & Verified' : '⏳ Theory Review Pending'}
+            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', textTransform: 'uppercase' }}>Passing Requirement</div>
+            <div style={{ fontSize: '1.05rem', fontWeight: '700', color: '#334155' }}>
+              {sub.passing_marks} Marks ({sub.total_marks > 0 ? ((sub.passing_marks / sub.total_marks) * 100).toFixed(0) : 0}%)
             </div>
           </div>
         </div>
       </div>
 
+      {/* Module-Wise Result Breakdown */}
+      {moduleResults.length > 0 && (
+        <div style={{ marginBottom: '2rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h2 style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <Layers size={20} color="#2563eb" />
+              Module-Wise Result Breakdown
+            </h2>
+            {selectedModuleId !== 'all' && (
+              <button
+                type="button"
+                onClick={() => handleSelectModule('all')}
+                className="btn btn-outline-primary btn-sm"
+              >
+                Show All Modules
+              </button>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1rem' }}>
+            {moduleResults.map((mr) => {
+              const isSelected = selectedModuleId === mr.module_id;
+              return (
+                <div
+                  key={mr.module_id}
+                  onClick={() => handleSelectModule(isSelected ? 'all' : mr.module_id)}
+                  className="card card-hover"
+                  style={{
+                    padding: '1.25rem',
+                    cursor: 'pointer',
+                    border: isSelected ? '2px solid #2563eb' : '1.5px solid #e2e8f0',
+                    background: isSelected ? '#eff6ff' : '#ffffff'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem', gap: '0.5rem' }}>
+                    <span className="badge badge-primary" style={{ fontSize: '0.7rem' }}>
+                      MODULE {mr.module_number}
+                    </span>
+                    <span className={`badge ${
+                      mr.status === 'graded'
+                        ? 'badge-success'
+                        : mr.status === 'submitted'
+                          ? 'badge-warning'
+                          : 'badge-secondary'
+                    }`} style={{ fontSize: '0.68rem' }}>
+                      {mr.status === 'graded' ? 'Graded' : mr.status === 'submitted' ? 'Under Review' : 'Not Submitted'}
+                    </span>
+                  </div>
+
+                  <h3 style={{ fontSize: '1rem', fontWeight: '800', color: '#0f172a', marginBottom: '0.6rem', lineHeight: '1.3' }}>
+                    {mr.title}
+                  </h3>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.4rem' }}>
+                    <div style={{ fontSize: '1.35rem', fontWeight: '800', color: '#0f172a' }}>
+                      {mr.score} <span style={{ fontSize: '0.9rem', color: '#64748b' }}>/ {mr.total_marks}</span>
+                    </div>
+                    <div style={{ fontSize: '0.9rem', fontWeight: '800', color: mr.is_submitted ? '#2563eb' : '#94a3b8' }}>
+                      {mr.is_submitted ? `${mr.percentage}%` : '—'}
+                    </div>
+                  </div>
+
+                  <div style={{ width: '100%', height: '6px', background: '#e2e8f0', borderRadius: '3px', overflow: 'hidden', marginBottom: '0.6rem' }}>
+                    <div style={{
+                      width: `${mr.is_submitted ? Math.min(100, mr.percentage) : 0}%`,
+                      height: '100%',
+                      background: mr.status === 'graded' ? '#10b981' : '#3b82f6',
+                      transition: 'width 0.3s ease'
+                    }} />
+                  </div>
+
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                    <span>{mr.answered_count}/{mr.total_questions} Answered</span>
+                    <span>{mr.mcq_count} MCQ • {mr.theory_count} Th • {mr.coding_count} Code</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Answer Sheet Review List */}
-      <h2 style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0f172a', marginBottom: '1rem' }}>
-        Submitted Question Breakdown & Feedback
-      </h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <h2 style={{ fontSize: '1.25rem', fontWeight: '800', color: '#0f172a' }}>
+          {activeModuleResult
+            ? `Module ${activeModuleResult.module_number}: ${activeModuleResult.title} — Answers`
+            : 'Submitted Question Breakdown & Feedback'}
+        </h2>
+        <span style={{ fontSize: '0.8125rem', color: '#64748b', fontWeight: '600' }}>
+          Showing {filteredAnswers.length} question{filteredAnswers.length !== 1 ? 's' : ''}
+        </span>
+      </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-        {answers.map((item, idx) => (
+        {filteredAnswers.map((item, idx) => (
           <div
             key={item.questionId}
             className="card"

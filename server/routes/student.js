@@ -25,9 +25,14 @@ router.get('/exams', requireAuth, async (req, res) => {
 
       const reg = await ExamRegistration.findOne({ exam_id: examId, student_id: studentId });
       const sub = await ExamSubmission.findOne({ exam_id: examId, student_id: studentId }).sort({ attempt_number: -1, createdAt: -1 });
-      const totalAttempts = await ExamSubmission.countDocuments({ exam_id: examId, student_id: studentId, submitted_at: { $ne: null } });
+      const totalAttempts = await ExamSubmission.countDocuments({
+        exam_id: examId,
+        student_id: studentId,
+        $or: [{ submitted_at: { $ne: null } }, { 'completed_modules.0': { $exists: true } }]
+      });
 
       const isCompleted = sub && (sub.submitted_at || sub.is_cancelled || sub.status === 'submitted' || sub.status === 'graded' || sub.status === 'cancelled');
+      const hasAnyModuleSubmitted = Boolean(sub && Array.isArray(sub.completed_modules) && sub.completed_modules.length > 0);
 
       return {
         ...e,
@@ -41,6 +46,9 @@ router.get('/exams', requireAuth, async (req, res) => {
         student_score: sub ? sub.score : null,
         attempt_number: sub ? (sub.attempt_number || 1) : 1,
         total_attempts: totalAttempts,
+        completed_modules_count: sub?.completed_modules?.length || 0,
+        has_any_module_submitted: hasAnyModuleSubmitted,
+        is_fully_completed: Boolean(isCompleted),
         can_reattempt: Boolean(reg && isCompleted)
       };
     }));
@@ -118,9 +126,14 @@ router.get('/my-exams', requireStudent, async (req, res) => {
       const moduleIds = modules.map(m => m._id);
       const questionCount = await Question.countDocuments({ module_id: { $in: moduleIds } });
       const sub = await ExamSubmission.findOne({ exam_id: examId, student_id: studentId }).sort({ attempt_number: -1, createdAt: -1 });
-      const totalAttempts = await ExamSubmission.countDocuments({ exam_id: examId, student_id: studentId, submitted_at: { $ne: null } });
+      const totalAttempts = await ExamSubmission.countDocuments({
+        exam_id: examId,
+        student_id: studentId,
+        $or: [{ submitted_at: { $ne: null } }, { 'completed_modules.0': { $exists: true } }]
+      });
 
       const isCompleted = sub && (sub.submitted_at || sub.is_cancelled || sub.status === 'submitted' || sub.status === 'graded' || sub.status === 'cancelled');
+      const hasAnyModuleSubmitted = Boolean(sub && Array.isArray(sub.completed_modules) && sub.completed_modules.length > 0);
 
       return {
         ...exam,
@@ -134,6 +147,9 @@ router.get('/my-exams', requireStudent, async (req, res) => {
         submission_status: sub ? sub.status : null,
         attempt_number: sub ? (sub.attempt_number || 1) : 1,
         total_attempts: totalAttempts,
+        completed_modules_count: sub?.completed_modules?.length || 0,
+        has_any_module_submitted: hasAnyModuleSubmitted,
+        is_fully_completed: Boolean(isCompleted),
         can_reattempt: Boolean(isCompleted),
         module_count: modules.length,
         question_count: questionCount
@@ -233,19 +249,33 @@ router.get('/exams/:id/modules-overview', requireStudent, async (req, res) => {
     const latestSubmission = await ExamSubmission.findOne({ exam_id: exam._id, student_id: studentId }).sort({ attempt_number: -1, createdAt: -1 }).lean();
     const totalAttempts = await ExamSubmission.countDocuments({ exam_id: exam._id, student_id: studentId, submitted_at: { $ne: null } });
 
-    // Fetch student answers for latest submission if any
+    // Fetch student answers & completed modules map for latest submission if any
     let studentAnswersMap = {};
+    let completedModulesMap = {};
+    let moduleStartedMap = {};
     if (latestSubmission) {
       const answers = await StudentAnswer.find({ submission_id: latestSubmission._id }).lean();
       answers.forEach(a => {
         studentAnswersMap[a.question_id.toString()] = a;
       });
+      (latestSubmission.completed_modules || []).forEach(cm => {
+        completedModulesMap[cm.module_id.toString()] = cm;
+      });
+      if (latestSubmission.module_started_at) {
+        const entries = latestSubmission.module_started_at instanceof Map
+          ? Array.from(latestSubmission.module_started_at.entries())
+          : Object.entries(latestSubmission.module_started_at);
+        entries.forEach(([k, v]) => { moduleStartedMap[k] = v; });
+      }
     }
+
+    const isWholeExamSubmitted = Boolean(latestSubmission && latestSubmission.submitted_at);
 
     // Fetch all modules
     const rawModules = await Module.find({ exam_id: exam._id }).sort({ order_num: 1 }).lean();
 
     const modulesWithStats = await Promise.all(rawModules.map(async (m, idx) => {
+      const mId = m._id.toString();
       const questions = await Question.find({ module_id: m._id }).lean();
       const theoryCount = questions.filter(q => q.type === 'theory').length;
       const mcqCount = questions.filter(q => q.type === 'mcq').length;
@@ -254,19 +284,29 @@ router.get('/exams/:id/modules-overview', requireStudent, async (req, res) => {
 
       let answeredInModule = 0;
       let scoreInModule = 0;
+      let hasPendingEval = false;
       questions.forEach(q => {
         const ans = studentAnswersMap[q._id.toString()];
         if (ans && ans.answer) {
           answeredInModule++;
+        }
+        if (ans) {
           scoreInModule += (ans.marks_obtained || 0);
+          if ((q.type === 'theory' || q.type === 'coding') && !ans.is_evaluated) {
+            hasPendingEval = true;
+          }
+        } else if (q.type === 'theory' || q.type === 'coding') {
+          hasPendingEval = true;
         }
       });
 
-      const isCompleted = questions.length > 0 && answeredInModule === questions.length;
-      const isInProgress = answeredInModule > 0 && answeredInModule < questions.length;
+      const cmRecord = completedModulesMap[mId] || null;
+      const isSubmitted = Boolean(cmRecord) || isWholeExamSubmitted;
+      const isInProgress = !isSubmitted && (Boolean(moduleStartedMap[mId]) || answeredInModule > 0);
+      const modulePercentage = moduleTotalMarks > 0 ? parseFloat(((scoreInModule / moduleTotalMarks) * 100).toFixed(2)) : 0;
 
       return {
-        id: m._id.toString(),
+        id: mId,
         module_number: m.order_num || (idx + 1),
         title: m.title,
         description: m.description,
@@ -281,9 +321,12 @@ router.get('/exams/:id/modules-overview', requireStudent, async (req, res) => {
         progress: {
           answered_count: answeredInModule,
           module_score: scoreInModule,
-          is_completed: isCompleted,
+          module_percentage: modulePercentage,
+          submitted_at: cmRecord?.submitted_at || (isWholeExamSubmitted ? latestSubmission.submitted_at : null),
+          evaluation_status: isSubmitted ? (hasPendingEval ? 'submitted' : 'graded') : 'not_submitted',
+          is_completed: isSubmitted,
           is_in_progress: isInProgress,
-          status: isCompleted ? 'completed' : isInProgress ? 'in_progress' : 'not_started'
+          status: isSubmitted ? 'completed' : isInProgress ? 'in_progress' : 'not_started'
         }
       };
     }));
@@ -300,13 +343,16 @@ router.get('/exams/:id/modules-overview', requireStudent, async (req, res) => {
       registration: registration.toJSON(),
       submission: latestSubmission ? { ...latestSubmission, id: latestSubmission._id.toString() } : null,
       total_attempts: totalAttempts,
+      has_any_result: Boolean(latestSubmission && (latestSubmission.submitted_at || completedModulesCount > 0)),
       modules: modulesWithStats,
       overall_progress: {
         total_modules: modulesWithStats.length,
         completed_modules: completedModulesCount,
         total_questions: totalQuestionsAll,
         answered_questions: totalAnsweredAll,
-        percent_completed: totalQuestionsAll > 0 ? Math.round((totalAnsweredAll / totalQuestionsAll) * 100) : 0
+        percent_completed: modulesWithStats.length > 0
+          ? Math.round((completedModulesCount / modulesWithStats.length) * 100)
+          : 0
       }
     });
   } catch (err) {
@@ -424,10 +470,42 @@ router.post('/exams/:id/start', requireStudent, async (req, res) => {
       startedAt = submission.started_at;
     }
 
+    // Track independent start time per module so each module gets its own fair session
+    const moduleKey = moduleId ? String(moduleId) : null;
+    if (moduleKey && submission) {
+      const existingModStart = submission.module_started_at?.get
+        ? submission.module_started_at.get(moduleKey)
+        : submission.module_started_at?.[moduleKey];
+      if (!existingModStart) {
+        if (!submission.module_started_at) {
+          submission.module_started_at = new Map();
+        }
+        submission.module_started_at.set(moduleKey, now);
+        await submission.save().catch(() => {});
+        startedAt = now;
+      } else {
+        startedAt = existingModStart;
+      }
+    }
+
     const startTimeMs = new Date(startedAt).getTime();
     const durationMs = exam.duration * 60 * 1000;
     const elapsedMs = Date.now() - startTimeMs;
     const remainingSeconds = Math.max(0, Math.floor((durationMs - elapsedMs) / 1000));
+
+    // Check if this specific module is already submitted
+    const isModuleAlreadySubmitted = Boolean(
+      moduleKey &&
+      (submission.completed_modules || []).some(cm => cm.module_id.toString() === moduleKey)
+    );
+    if (isModuleAlreadySubmitted) {
+      return res.status(400).json({
+        error: 'You have already submitted this module. Choose another module from the Module Desk or view your results.',
+        submissionId: submission._id.toString(),
+        moduleAlreadySubmitted: true,
+        canReattempt: true
+      });
+    }
 
     // Fetch modules for this exam
     let moduleFilter = { exam_id: exam._id };
@@ -716,12 +794,13 @@ router.post('/exams/:id/save-answers', requireStudent, async (req, res) => {
   }
 });
 
-// 6. Submit Exam & Automatic Evaluation
+// 6. Submit Exam & Automatic Evaluation (supports separate Module-Wise OR Full Exam submission)
 router.post('/exams/:id/submit', requireStudent, async (req, res) => {
   try {
     const examId = req.params.id;
     const studentId = req.user.id;
     const { answers } = req.body;
+    const moduleId = req.body?.moduleId || req.query?.moduleId || null;
 
     const exam = await Exam.findById(examId);
     if (!exam) {
@@ -748,32 +827,46 @@ router.post('/exams/:id/submit', requireStudent, async (req, res) => {
       return res.status(400).json({ error: 'No active examination session found to submit.' });
     }
 
-    const modules = await Module.find({ exam_id: exam._id }).select('_id');
-    const moduleIds = modules.map(m => m._id);
-    const examQuestions = await Question.find({ module_id: { $in: moduleIds } });
+    const allModules = await Module.find({ exam_id: exam._id }).sort({ order_num: 1 }).lean();
+    const allModuleIds = allModules.map(m => m._id);
 
-    const questionsMap = {};
-    let totalExamMarks = 0;
-    let hasTheoryOrCoding = false;
-
-    examQuestions.forEach(q => {
-      questionsMap[q._id.toString()] = q;
-      totalExamMarks += q.marks;
-      if (q.type === 'theory' || q.type === 'coding') {
-        hasTheoryOrCoding = true;
+    let targetModule = null;
+    if (moduleId) {
+      targetModule = allModules.find(m => m._id.toString() === String(moduleId)) || null;
+      if (!targetModule) {
+        return res.status(404).json({ error: 'Target module not found for this examination.' });
       }
+    }
+
+    const scopedModuleIds = targetModule ? [targetModule._id] : allModuleIds;
+    const allExamQuestions = await Question.find({ module_id: { $in: allModuleIds } }).lean();
+    const scopedQuestions = allExamQuestions.filter(q =>
+      scopedModuleIds.some(mid => mid.toString() === q.module_id.toString())
+    );
+
+    const scopedQuestionsMap = {};
+    scopedQuestions.forEach(q => {
+      scopedQuestionsMap[q._id.toString()] = q;
     });
 
-    let autoScore = 0;
+    let moduleAutoScore = 0;
     let mcqEarned = 0;
     let mcqTotal = 0;
     let attemptedCount = 0;
+    let scopedTotalMarks = 0;
+    let scopedHasManual = false;
+
+    scopedQuestions.forEach(q => {
+      scopedTotalMarks += q.marks;
+      if (q.type === 'theory' || q.type === 'coding') scopedHasManual = true;
+      if (q.type === 'mcq') mcqTotal += q.marks;
+    });
 
     const answersList = Array.isArray(answers) ? answers : Object.values(answers || {});
 
     for (const item of answersList) {
       const qId = item.questionId?.toString();
-      const q = questionsMap[qId];
+      const q = scopedQuestionsMap[qId];
       if (!q) continue;
 
       const userAns = item.answer !== undefined && item.answer !== null ? String(item.answer).trim() : '';
@@ -788,15 +881,12 @@ router.post('/exams/:id/submit', requireStudent, async (req, res) => {
       }
 
       if (q.type === 'mcq') {
-        mcqTotal += q.marks;
         isEvaluated = true;
         const isCorrect = userAns.toLowerCase() === String(q.correct_answer || '').trim().toLowerCase();
         if (isCorrect) {
           marksObtained = q.marks;
           mcqEarned += q.marks;
-          autoScore += q.marks;
-        } else {
-          marksObtained = 0;
+          moduleAutoScore += q.marks;
         }
       } else if (q.type === 'theory') {
         wordCount = userAns ? userAns.trim().split(/\s+/).filter(Boolean).length : 0;
@@ -820,63 +910,152 @@ router.post('/exams/:id/submit', requireStudent, async (req, res) => {
       );
     }
 
-    const finalStatus = hasTheoryOrCoding ? 'submitted' : 'graded';
-    const totalMarks = totalExamMarks || exam.total_marks || 100;
-    const percentage = totalMarks > 0 ? parseFloat(((autoScore / totalMarks) * 100).toFixed(2)) : 0;
+    // Track completed modules cleanly without closing remaining modules prematurely
+    const now = new Date();
+    const existingCompleted = Array.isArray(submission.completed_modules)
+      ? [...submission.completed_modules]
+      : [];
+
+    const markModuleCompleted = (modId, scoreVal, maxVal, attCount, qCount, hasManual) => {
+      const pct = maxVal > 0 ? parseFloat(((scoreVal / maxVal) * 100).toFixed(2)) : 0;
+      const entry = {
+        module_id: modId,
+        submitted_at: now,
+        score: scoreVal,
+        total_marks: maxVal,
+        percentage: pct,
+        attempted_count: attCount,
+        total_questions: qCount,
+        status: hasManual ? 'submitted' : 'graded'
+      };
+      const idx = existingCompleted.findIndex(cm => cm.module_id.toString() === modId.toString());
+      if (idx >= 0) {
+        existingCompleted[idx] = entry;
+      } else {
+        existingCompleted.push(entry);
+      }
+    };
+
+    if (targetModule) {
+      markModuleCompleted(
+        targetModule._id,
+        moduleAutoScore,
+        scopedTotalMarks,
+        attemptedCount,
+        scopedQuestions.length,
+        scopedHasManual
+      );
+    } else {
+      for (const m of allModules) {
+        const mQs = allExamQuestions.filter(q => q.module_id.toString() === m._id.toString());
+        const mTotal = mQs.reduce((s, q) => s + q.marks, 0);
+        const mHasManual = mQs.some(q => q.type === 'theory' || q.type === 'coding');
+        const mAns = await StudentAnswer.find({
+          submission_id: submission._id,
+          question_id: { $in: mQs.map(q => q._id) }
+        }).lean();
+        const mScore = mAns.reduce((s, a) => s + (a.marks_obtained || 0), 0);
+        const mAtt = mAns.filter(a => a.answer && a.answer.trim().length > 0).length;
+        markModuleCompleted(m._id, mScore, mTotal, mAtt, mQs.length, mHasManual);
+      }
+    }
+
+    submission.completed_modules = existingCompleted;
+
+    // Recompute full overall score across ALL modules in this attempt
+    const allSavedAnswers = await StudentAnswer.find({ submission_id: submission._id }).lean();
+    const totalExamMarks = allExamQuestions.reduce((sum, q) => sum + q.marks, 0) || exam.total_marks || 100;
+    const totalOverallScore = allSavedAnswers.reduce((sum, a) => sum + (a.marks_obtained || 0), 0);
+    const overallPercentage = totalExamMarks > 0 ? parseFloat(((totalOverallScore / totalExamMarks) * 100).toFixed(2)) : 0;
+    const overallHasManual = allExamQuestions.some(q => q.type === 'theory' || q.type === 'coding');
+
+    // Only finalize the whole exam when ALL modules (that contain questions) have been submitted
+    const modulesWithQuestions = allModules.filter(m =>
+      allExamQuestions.some(q => q.module_id.toString() === m._id.toString())
+    );
+    const completedIdsSet = new Set(existingCompleted.map(cm => cm.module_id.toString()));
+    const allModulesCompleted = modulesWithQuestions.length > 0
+      ? modulesWithQuestions.every(m => completedIdsSet.has(m._id.toString()))
+      : true;
+
+    const finalStatus = allModulesCompleted
+      ? (overallHasManual ? 'submitted' : 'graded')
+      : 'in_progress';
 
     const location = req.body?.location || submission.location || null;
 
-    submission.submitted_at = new Date();
-    submission.score = autoScore;
-    submission.total_marks = totalMarks;
-    submission.percentage = percentage;
+    submission.score = totalOverallScore;
+    submission.total_marks = totalExamMarks;
+    submission.percentage = overallPercentage;
     submission.status = finalStatus;
+    if (allModulesCompleted) {
+      submission.submitted_at = now;
+    }
     if (location) {
       submission.location = location;
     }
     await submission.save();
 
-    await ExamRegistration.updateOne({ exam_id: exam._id, student_id: studentId }, { status: 'completed' });
+    if (allModulesCompleted) {
+      await ExamRegistration.updateOne({ exam_id: exam._id, student_id: studentId }, { status: 'completed' });
+    } else {
+      await ExamRegistration.updateOne({ exam_id: exam._id, student_id: studentId }, { status: 'in_progress' });
+    }
 
     const studentRecord = await User.findById(studentId).lean();
-    const elapsedSeconds = submission.started_at
-      ? Math.max(0, Math.floor((new Date().getTime() - new Date(submission.started_at).getTime()) / 1000))
+    const modStart = targetModule
+      ? (submission.module_started_at?.get?.(targetModule._id.toString()) || submission.started_at)
+      : submission.started_at;
+    const elapsedSeconds = modStart
+      ? Math.max(0, Math.floor((now.getTime() - new Date(modStart).getTime()) / 1000))
       : (req.body?.timeSpentSeconds || 0);
 
     // Send Telegram Exam Submission Alert with Location
     telegramBot.notifyExamSubmission({
       student: studentRecord || { name: 'Student', email: req.user.email },
       exam,
-      targetModule: null,
+      targetModule: targetModule || null,
       attemptNumber: submission.attempt_number || 1,
-      score: autoScore,
-      totalMarks: totalMarks,
-      percentage: percentage,
+      score: targetModule ? moduleAutoScore : totalOverallScore,
+      totalMarks: targetModule ? scopedTotalMarks : totalExamMarks,
+      percentage: targetModule
+        ? (scopedTotalMarks > 0 ? parseFloat(((moduleAutoScore / scopedTotalMarks) * 100).toFixed(2)) : 0)
+        : overallPercentage,
       attemptedCount: attemptedCount,
-      totalQuestions: examQuestions.length,
+      totalQuestions: scopedQuestions.length,
       totalTimeSpentSeconds: elapsedSeconds,
-      status: finalStatus,
+      status: targetModule ? (scopedHasManual ? 'submitted' : 'graded') : finalStatus,
       location: location || studentRecord?.last_location || null
     }).catch(() => {});
 
     return res.json({
-      message: 'Examination submitted successfully!',
+      message: targetModule
+        ? `Module "${targetModule.title}" submitted successfully!`
+        : 'Examination submitted successfully!',
       submission: {
         id: submission._id.toString(),
         examId: exam._id.toString(),
         examTitle: exam.title,
         studentName: studentRecord?.name || 'Student',
-        submittedAt: submission.submitted_at.toISOString(),
+        submittedAt: now.toISOString(),
         attemptNumber: submission.attempt_number || 1,
-        totalQuestions: examQuestions.length,
+        isModuleSubmission: Boolean(targetModule),
+        moduleId: targetModule ? targetModule._id.toString() : null,
+        moduleTitle: targetModule ? targetModule.title : null,
+        allModulesCompleted,
+        completedModulesCount: completedIdsSet.size,
+        totalModulesCount: modulesWithQuestions.length,
+        totalQuestions: scopedQuestions.length,
         attemptedQuestions: attemptedCount,
-        unattemptedQuestions: Math.max(0, examQuestions.length - attemptedCount),
+        unattemptedQuestions: Math.max(0, scopedQuestions.length - attemptedCount),
         mcqScore: mcqEarned,
         mcqTotal: mcqTotal,
-        initialScore: autoScore,
-        totalMarks: totalMarks,
-        status: finalStatus,
-        hasManualEvaluationPending: hasTheoryOrCoding
+        initialScore: targetModule ? moduleAutoScore : totalOverallScore,
+        totalMarks: targetModule ? scopedTotalMarks : totalExamMarks,
+        overallScore: totalOverallScore,
+        overallTotalMarks: totalExamMarks,
+        status: targetModule ? (scopedHasManual ? 'submitted' : 'graded') : finalStatus,
+        hasManualEvaluationPending: targetModule ? scopedHasManual : overallHasManual
       }
     });
   } catch (err) {
