@@ -275,9 +275,25 @@ export default function NotesQuestionGeneratorModal({
         {/* Body */}
         <div className="modal-body" style={{ maxHeight: '65vh', overflowY: 'auto' }}>
           {error && (
-            <div className="alert alert-danger" style={{ marginBottom: '1rem' }}>
+            <div className="alert alert-danger" style={{ marginBottom: '1rem', flexWrap: 'wrap' }}>
               <AlertTriangle size={18} style={{ flexShrink: 0 }} />
-              <span>{error}</span>
+              <div style={{ flex: 1, minWidth: '200px' }}>
+                <span>{error}</span>
+              </div>
+              {/overloaded|high demand|503|unavailable|groq|settings/i.test(error) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    navigate('/admin/settings');
+                  }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ fontSize: '0.75rem', padding: '0.25rem 0.65rem', whiteSpace: 'nowrap' }}
+                >
+                  <Settings size={13} />
+                  Open Settings
+                </button>
+              )}
             </div>
           )}
 

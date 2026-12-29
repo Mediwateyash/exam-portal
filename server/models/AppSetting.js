@@ -9,7 +9,7 @@ const AppSettingSchema = new mongoose.Schema({
   },
   provider: {
     type: String,
-    enum: ['gemini', 'openai'],
+    enum: ['gemini', 'groq', 'openai'],
     default: 'gemini'
   },
   gemini_api_key_encrypted: {
@@ -19,6 +19,14 @@ const AppSettingSchema = new mongoose.Schema({
   gemini_model: {
     type: String,
     default: 'gemini-3.5-flash-lite'
+  },
+  groq_api_key_encrypted: {
+    type: String,
+    default: ''
+  },
+  groq_model: {
+    type: String,
+    default: 'openai/gpt-oss-120b'
   },
   openai_api_key_encrypted: {
     type: String,

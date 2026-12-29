@@ -38,9 +38,12 @@ router.put('/settings', requireAdmin, async (req, res) => {
       provider,
       geminiApiKey,
       geminiModel,
+      groqApiKey,
+      groqModel,
       openaiApiKey,
       openaiModel,
       clearGeminiKey,
+      clearGroqKey,
       clearOpenaiKey
     } = req.body;
 
@@ -48,9 +51,12 @@ router.put('/settings', requireAdmin, async (req, res) => {
       provider,
       geminiApiKey,
       geminiModel,
+      groqApiKey,
+      groqModel,
       openaiApiKey,
       openaiModel,
       clearGeminiKey: Boolean(clearGeminiKey),
+      clearGroqKey: Boolean(clearGroqKey),
       clearOpenaiKey: Boolean(clearOpenaiKey),
       userId: req.user?.id || null
     });
@@ -70,9 +76,12 @@ router.post('/test', requireAdmin, async (req, res) => {
   try {
     const { provider, apiKey, model } = req.body || {};
     const result = await testAIConnection({ provider, apiKey, model });
+    const providerLabel = result.provider === 'gemini'
+      ? 'Gemini'
+      : (result.provider === 'groq' ? 'Groq' : 'OpenAI');
     return res.json({
       ...result,
-      message: `Connected to ${result.provider === 'gemini' ? 'Gemini' : 'OpenAI'} (${result.model}) successfully!`
+      message: `Connected to ${providerLabel} (${result.model}) successfully!`
     });
   } catch (err) {
     console.error('Test AI connection error:', err);

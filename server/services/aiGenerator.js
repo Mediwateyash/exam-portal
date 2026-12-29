@@ -95,6 +95,105 @@ function extractTextFromDocx(buffer) {
   throw new Error('Could not find document text inside the DOCX file.');
 }
 
+function unescapePdfString(str) {
+  return str
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\r')
+    .replace(/\\t/g, '\t')
+    .replace(/\\b/g, '\b')
+    .replace(/\\f/g, '\f')
+    .replace(/\\\(/g, '(')
+    .replace(/\\\)/g, ')')
+    .replace(/\\\\/g, '\\')
+    .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)));
+}
+
+function extractTextFromPdfStreamText(content) {
+  const chunks = [];
+  const btBlocks = content.match(/BT[\s\S]*?ET/g) || [];
+  for (const block of btBlocks) {
+    // Match (text) Tj or [(t1) -20 (t2)] TJ
+    const tjMatches = block.matchAll(/\((?:\\.|[^\\)])*\)\s*Tj/g);
+    for (const m of tjMatches) {
+      const inner = m[0].slice(1, m[0].lastIndexOf(')'));
+      chunks.push(unescapePdfString(inner));
+    }
+    const tjArrays = block.matchAll(/\[([\s\S]*?)\]\s*TJ/g);
+    for (const arr of tjArrays) {
+      const parts = arr[1].matchAll(/\((?:\\.|[^\\)])*\)|(-?\d+(?:\.\d+)?)/g);
+      let line = '';
+      for (const p of parts) {
+        if (p[0].startsWith('(')) {
+          line += unescapePdfString(p[0].slice(1, -1));
+        } else {
+          const kern = parseFloat(p[1]);
+          if (kern < -180) line += ' ';
+        }
+      }
+      if (line.trim()) chunks.push(line);
+    }
+    chunks.push('\n');
+  }
+  return chunks.join(' ');
+}
+
+/**
+ * Lightweight built-in PDF text extractor for text-based PDFs (zero npm dependencies).
+ * For scanned/image-only PDFs, returns empty string so caller can fall back to Gemini vision.
+ */
+function extractTextFromPdf(buffer) {
+  const raw = buffer.toString('latin1');
+  const texts = [];
+  let cursor = 0;
+
+  while (cursor < raw.length) {
+    const streamIdx = raw.indexOf('stream', cursor);
+    if (streamIdx === -1) break;
+
+    const headerStart = Math.max(0, streamIdx - 300);
+    const dictSlice = raw.slice(headerStart, streamIdx);
+    let dataStart = streamIdx + 6;
+    if (raw[dataStart] === '\r' && raw[dataStart + 1] === '\n') dataStart += 2;
+    else if (raw[dataStart] === '\n' || raw[dataStart] === '\r') dataStart += 1;
+
+    const endIdx = raw.indexOf('endstream', dataStart);
+    if (endIdx === -1) break;
+
+    cursor = endIdx + 9;
+    let streamBytes = buffer.subarray(dataStart, endIdx);
+    // Trim trailing CRLF/LF before endstream
+    while (streamBytes.length > 0 && (streamBytes[streamBytes.length - 1] === 0x0a || streamBytes[streamBytes.length - 1] === 0x0d)) {
+      streamBytes = streamBytes.subarray(0, streamBytes.length - 1);
+    }
+
+    let decoded = null;
+    if (/\/FlateDecode\b/.test(dictSlice)) {
+      try {
+        decoded = zlib.inflateSync(streamBytes).toString('latin1');
+      } catch {
+        try {
+          decoded = zlib.inflateRawSync(streamBytes).toString('latin1');
+        } catch {
+          decoded = null;
+        }
+      }
+    } else if (!/\/Image\b|\/DCTDecode\b|\/JPXDecode\b/.test(dictSlice)) {
+      decoded = streamBytes.toString('latin1');
+    }
+
+    if (decoded && decoded.includes('BT')) {
+      const piece = extractTextFromPdfStreamText(decoded).trim();
+      if (piece) texts.push(piece);
+    }
+  }
+
+  return texts
+    .join('\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /**
  * Normalizes pasted notes text and/or an uploaded file into text or multimodal inline data.
  */
@@ -103,6 +202,7 @@ function extractNotesPayload({ notesText = '', file = null } = {}) {
   let extractedText = cleanText;
   let inlinePart = null;
   let fileLabel = null;
+  let pdfExtractedText = '';
 
   if (file && file.contentBase64) {
     const fileName = file.fileName || 'notes';
@@ -122,6 +222,14 @@ function extractNotesPayload({ notesText = '', file = null } = {}) {
       extractedText = [cleanText, decoded].filter(Boolean).join('\n\n');
     } else if (ext === '.pdf' || mimeType === 'application/pdf') {
       inlinePart = { mimeType: 'application/pdf', data: base64 };
+      try {
+        pdfExtractedText = extractTextFromPdf(buffer);
+      } catch {
+        pdfExtractedText = '';
+      }
+      if (pdfExtractedText.length >= 25) {
+        extractedText = [cleanText, pdfExtractedText].filter(Boolean).join('\n\n');
+      }
     } else if (IMAGE_MIME_TYPES.has(mimeType) || ['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
       const normalizedMime = mimeType === 'image/jpg' || ext === '.jpg' || ext === '.jpeg'
         ? 'image/jpeg'
@@ -132,7 +240,7 @@ function extractNotesPayload({ notesText = '', file = null } = {}) {
     }
   }
 
-  return { text: extractedText, inlinePart, fileLabel };
+  return { text: extractedText, inlinePart, fileLabel, hasPdfText: pdfExtractedText.length >= 25 };
 }
 
 /**
@@ -338,6 +446,7 @@ async function callGemini({ apiKey, model = 'gemini-3.5-flash-lite', prompt, inl
   ];
 
   let lastError = null;
+  const attemptSummaries = [];
 
   for (let i = 0; i < candidateModels.length; i++) {
     const candidate = candidateModels[i];
@@ -361,49 +470,90 @@ async function callGemini({ apiKey, model = 'gemini-3.5-flash-lite', prompt, inl
           throw err;
         }
 
+        attemptSummaries.push(`${candidate} (${err.status || 'err'})`);
         console.warn(`Gemini model "${candidate}" attempt ${attempt} failed (${err.status || 'err'}): ${err.message}`);
 
         if (retryable && attempt < maxAttempts) {
-          await sleep(1500);
+          await sleep(1200);
         }
       }
     }
   }
 
-  throw lastError || new Error('All Gemini models are temporarily unavailable. Please try again in a moment.');
+  const detail = attemptSummaries.length > 0 ? ` Tried: ${attemptSummaries.join(', ')}.` : '';
+  const summaryErr = new Error(
+    `All Gemini models are currently overloaded or unavailable.${detail} Google's free tier is congested right now — add a free Groq API key in Admin → Settings for instant, reliable generation.`
+  );
+  summaryErr.status = lastError?.status || 503;
+  throw summaryErr;
 }
 
-async function callOpenAI({ apiKey, model = 'gpt-4o-mini', prompt, jsonMode = false }) {
-  const resolvedKey = (apiKey || process.env.OPENAI_API_KEY || '').trim();
-  const resolvedModel = (model || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
-
+async function callOpenAICompatible({ url, providerName, apiKey, model, prompt, jsonMode = false }) {
   const body = {
-    model: resolvedModel,
+    model,
     messages: [{ role: 'user', content: prompt }],
     temperature: jsonMode ? 0.35 : 0.6,
     ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
   };
 
-  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+  const response = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${resolvedKey}`
+      Authorization: `Bearer ${apiKey}`
     },
     body: JSON.stringify(body)
   });
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const msg = data?.error?.message || `OpenAI API failed with status ${response.status}`;
-    throw new Error(msg);
+    const msg = data?.error?.message || `${providerName} API failed with status ${response.status}`;
+    const err = new Error(msg);
+    err.status = response.status;
+    throw err;
   }
 
   const text = data?.choices?.[0]?.message?.content?.trim();
   if (!text) {
-    throw new Error('OpenAI API returned an empty response.');
+    throw new Error(`${providerName} API returned an empty response.`);
   }
   return text;
+}
+
+async function callGroq({ apiKey, model = 'openai/gpt-oss-120b', prompt, jsonMode = false }) {
+  const resolvedKey = (apiKey || process.env.GROQ_API_KEY || '').trim();
+  const resolvedModel = (model || process.env.GROQ_MODEL || 'openai/gpt-oss-120b').trim();
+  return callOpenAICompatible({
+    url: 'https://api.groq.com/openai/v1/chat/completions',
+    providerName: 'Groq',
+    apiKey: resolvedKey,
+    model: resolvedModel,
+    prompt,
+    jsonMode
+  });
+}
+
+async function callOpenAI({ apiKey, model = 'gpt-4o-mini', prompt, jsonMode = false }) {
+  const resolvedKey = (apiKey || process.env.OPENAI_API_KEY || '').trim();
+  const resolvedModel = (model || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
+  return callOpenAICompatible({
+    url: 'https://api.openai.com/v1/chat/completions',
+    providerName: 'OpenAI',
+    apiKey: resolvedKey,
+    model: resolvedModel,
+    prompt,
+    jsonMode
+  });
+}
+
+async function invokeProvider({ cfg, prompt, inlinePart = null, jsonMode = false }) {
+  if (cfg.provider === 'gemini') {
+    return callGemini({ apiKey: cfg.apiKey, model: cfg.model, prompt, inlinePart, jsonMode });
+  }
+  if (cfg.provider === 'groq') {
+    return callGroq({ apiKey: cfg.apiKey, model: cfg.model, prompt, jsonMode });
+  }
+  return callOpenAI({ apiKey: cfg.apiKey, model: cfg.model, prompt, jsonMode });
 }
 
 function stripJsonFences(rawText) {
@@ -473,9 +623,12 @@ Rules:
 - Clearly summarize the key topics and skills assessed.`;
 
   try {
-    const description = status.provider === 'gemini'
-      ? await callGemini({ apiKey: status.apiKey, model: status.model, prompt, inlinePart: extracted.inlinePart, jsonMode: false })
-      : await callOpenAI({ apiKey: status.apiKey, model: status.model, prompt, jsonMode: false });
+    const description = await invokeProvider({
+      cfg: status,
+      prompt,
+      inlinePart: extracted.inlinePart,
+      jsonMode: false
+    });
 
     return {
       description: description.replace(/^["']|["']$/g, '').trim(),
@@ -535,24 +688,71 @@ async function generateQuestionsFromNotes({
       extractedTextPreview: extracted.text ? extracted.text.slice(0, 400) : null,
       fileLabel: extracted.fileLabel,
       hasInlineFile: Boolean(extracted.inlinePart),
-      message: 'No AI API key is configured yet. Open Admin Settings to paste your Gemini (recommended) or OpenAI API key for 1-click generation, or copy the prompt below.'
+      message: 'No AI API key is configured yet. Open Admin Settings to paste your Groq (Free & Fast) or Gemini API key for 1-click generation, or copy the prompt below.'
     };
   }
 
-  if (extracted.inlinePart && status.provider === 'openai') {
-    return {
-      aiConfigured: false,
-      provider: status.provider,
-      prompt,
-      fileLabel: extracted.fileLabel,
-      hasInlineFile: true,
-      message: 'PDF and image note files require a Gemini API key (configured in Admin Settings). For OpenAI, upload a .txt, .md, or .docx file or paste the notes text.'
-    };
+  // Build ordered list of providers to try (active + configured backups)
+  const providerChain = [status, ...(status.backups || [])];
+  let rawResponse = null;
+  let usedCfg = status;
+  let lastProviderErr = null;
+
+  for (const cfg of providerChain) {
+    const isTextOnlyProvider = cfg.provider === 'groq' || cfg.provider === 'openai';
+    const isImageOnly = extracted.inlinePart && extracted.inlinePart.mimeType.startsWith('image/');
+
+    if (isTextOnlyProvider && (isImageOnly || (extracted.inlinePart && !extracted.text))) {
+      // Cannot send raw image / scanned PDF without text to Groq/OpenAI
+      if (providerChain.length === 1) {
+        return {
+          aiConfigured: false,
+          provider: cfg.provider,
+          prompt,
+          fileLabel: extracted.fileLabel,
+          hasInlineFile: true,
+          message: isImageOnly
+            ? 'Image notes require a Gemini API key. For Groq/OpenAI, please upload a PDF, DOCX, TXT, or MD file or paste the notes text.'
+            : 'This PDF appears to be scanned/image-only (no selectable text found). Use a Gemini API key or paste the notes text.'
+        };
+      }
+      continue;
+    }
+
+    const promptForProvider = cfg.provider === 'gemini'
+      ? prompt
+      : buildQuestionsPrompt({
+        moduleTitle,
+        counts: { mcq: mcqCount, theory: theoryCount, coding: codingCount },
+        marks,
+        wordLimit,
+        difficulty,
+        notesText: extracted.text.slice(0, 24000),
+        hasInlineFile: false
+      });
+
+    try {
+      rawResponse = await invokeProvider({
+        cfg,
+        prompt: promptForProvider,
+        inlinePart: cfg.provider === 'gemini' ? extracted.inlinePart : null,
+        jsonMode: true
+      });
+      usedCfg = cfg;
+      break;
+    } catch (err) {
+      lastProviderErr = err;
+      const shouldTryBackup = isRetryableGeminiError(err.status, err.message) || isModelUnavailableError(err.status, err.message);
+      if (!shouldTryBackup) {
+        throw err;
+      }
+      console.warn(`Provider "${cfg.provider}" failed, trying backup if available:`, err.message);
+    }
   }
 
-  const rawResponse = status.provider === 'gemini'
-    ? await callGemini({ apiKey: status.apiKey, model: status.model, prompt, inlinePart: extracted.inlinePart, jsonMode: true })
-    : await callOpenAI({ apiKey: status.apiKey, model: status.model, prompt, jsonMode: true });
+  if (!rawResponse) {
+    throw lastProviderErr || new Error('All configured AI providers are temporarily unavailable. Please try again in a moment.');
+  }
 
   let parsed;
   try {
@@ -606,8 +806,8 @@ async function generateQuestionsFromNotes({
 
   return {
     aiConfigured: true,
-    provider: status.provider,
-    model: status.model,
+    provider: usedCfg.provider,
+    model: usedCfg.model,
     questions: validQuestions,
     summary,
     rawJson: formattedJson,
@@ -618,18 +818,29 @@ async function generateQuestionsFromNotes({
 async function testAIConnection({ provider, apiKey, model } = {}) {
   const effective = await getEffectiveAIConfig();
   const targetProvider = provider || effective.provider || 'gemini';
-  const targetKey = (apiKey && apiKey.trim()) ? apiKey.trim() : effective.apiKey;
-  const targetModel = (model && model.trim())
-    ? model.trim()
-    : (targetProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-3.5-flash-lite');
+  let fallbackSavedKey = '';
+  if (effective.provider === targetProvider) {
+    fallbackSavedKey = effective.apiKey;
+  } else {
+    const match = (effective.backups || []).find(b => b.provider === targetProvider);
+    if (match) fallbackSavedKey = match.apiKey;
+  }
+  const targetKey = (apiKey && apiKey.trim()) ? apiKey.trim() : fallbackSavedKey;
+  const defaultModel = targetProvider === 'openai'
+    ? 'gpt-4o-mini'
+    : (targetProvider === 'groq' ? 'openai/gpt-oss-120b' : 'gemini-3.5-flash-lite');
+  const targetModel = (model && model.trim()) ? model.trim() : defaultModel;
 
   if (!targetKey) {
-    throw new Error(`No ${targetProvider === 'gemini' ? 'Gemini' : 'OpenAI'} API key provided or saved yet.`);
+    const label = targetProvider === 'gemini' ? 'Gemini' : (targetProvider === 'groq' ? 'Groq' : 'OpenAI');
+    throw new Error(`No ${label} API key provided or saved yet.`);
   }
 
-  const reply = targetProvider === 'gemini'
-    ? await callGemini({ apiKey: targetKey, model: targetModel, prompt: 'Reply with only the word OK.', jsonMode: false })
-    : await callOpenAI({ apiKey: targetKey, model: targetModel, prompt: 'Reply with only the word OK.', jsonMode: false });
+  const reply = await invokeProvider({
+    cfg: { provider: targetProvider, apiKey: targetKey, model: targetModel },
+    prompt: 'Reply with only the word OK.',
+    jsonMode: false
+  });
 
   return {
     success: true,

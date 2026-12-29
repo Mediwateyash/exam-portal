@@ -24,10 +24,13 @@ export default function AdminSettings() {
   const [provider, setProvider] = useState('gemini');
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [geminiModel, setGeminiModel] = useState('gemini-3.5-flash-lite');
+  const [groqApiKey, setGroqApiKey] = useState('');
+  const [groqModel, setGroqModel] = useState('openai/gpt-oss-120b');
   const [openaiApiKey, setOpenaiApiKey] = useState('');
   const [openaiModel, setOpenaiModel] = useState('gpt-4o-mini');
 
   const [showGeminiKey, setShowGeminiKey] = useState(false);
+  const [showGroqKey, setShowGroqKey] = useState(false);
   const [showOpenaiKey, setShowOpenaiKey] = useState(false);
 
   const [statusMessage, setStatusMessage] = useState('');
@@ -40,6 +43,7 @@ export default function AdminSettings() {
       setSettings(data);
       setProvider(data.provider || 'gemini');
       setGeminiModel(data.geminiModel || 'gemini-3.5-flash-lite');
+      setGroqModel(data.groqModel || 'openai/gpt-oss-120b');
       setOpenaiModel(data.openaiModel || 'gpt-4o-mini');
     } catch (err) {
       setErrorMessage(err.message || 'Failed to load AI settings.');
@@ -63,14 +67,17 @@ export default function AdminSettings() {
       const payload = {
         provider,
         geminiModel,
+        groqModel,
         openaiModel
       };
       if (geminiApiKey.trim()) payload.geminiApiKey = geminiApiKey.trim();
+      if (groqApiKey.trim()) payload.groqApiKey = groqApiKey.trim();
       if (openaiApiKey.trim()) payload.openaiApiKey = openaiApiKey.trim();
 
       const res = await api.saveAISettings(payload);
       setSettings(res.settings);
       setGeminiApiKey('');
+      setGroqApiKey('');
       setOpenaiApiKey('');
       setStatusMessage('AI settings saved securely in MongoDB! Works immediately without restarting Render.');
     } catch (err) {
@@ -81,7 +88,7 @@ export default function AdminSettings() {
   };
 
   const handleClearKey = async (targetProvider) => {
-    const label = targetProvider === 'gemini' ? 'Gemini' : 'OpenAI';
+    const label = targetProvider === 'gemini' ? 'Gemini' : (targetProvider === 'groq' ? 'Groq' : 'OpenAI');
     if (!window.confirm(`Remove the saved ${label} API key from Settings?`)) return;
 
     setSaving(true);
@@ -92,7 +99,7 @@ export default function AdminSettings() {
     try {
       const payload = targetProvider === 'gemini'
         ? { clearGeminiKey: true }
-        : { clearOpenaiKey: true };
+        : (targetProvider === 'groq' ? { clearGroqKey: true } : { clearOpenaiKey: true });
       const res = await api.saveAISettings(payload);
       setSettings(res.settings);
       setStatusMessage(`Saved ${label} API key removed.`);
@@ -109,8 +116,12 @@ export default function AdminSettings() {
     setErrorMessage('');
 
     try {
-      const keyInput = provider === 'gemini' ? geminiApiKey.trim() : openaiApiKey.trim();
-      const modelInput = provider === 'gemini' ? geminiModel : openaiModel;
+      const keyInput = provider === 'gemini'
+        ? geminiApiKey.trim()
+        : (provider === 'groq' ? groqApiKey.trim() : openaiApiKey.trim());
+      const modelInput = provider === 'gemini'
+        ? geminiModel
+        : (provider === 'groq' ? groqModel : openaiModel);
       const res = await api.testAIConnection({
         provider,
         ...(keyInput ? { apiKey: keyInput } : {}),
@@ -182,7 +193,7 @@ export default function AdminSettings() {
               color: settings?.activeConfigured ? '#065f46' : '#92400e'
             }}>
               {settings?.activeConfigured
-                ? `AI Active: ${settings.activeProvider === 'gemini' ? 'Google Gemini' : 'OpenAI'} (${settings.activeModel})`
+                ? `AI Active: ${settings.activeProvider === 'gemini' ? 'Google Gemini' : (settings.activeProvider === 'groq' ? 'Groq' : 'OpenAI')} (${settings.activeModel})`
                 : 'AI Question Generation Not Configured Yet'}
             </div>
             <div style={{
@@ -229,8 +240,29 @@ export default function AdminSettings() {
 
         {/* Provider Selector */}
         <div className="form-group">
-          <label className="form-label">Active AI Provider</label>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+          <label className="form-label">Active AI Provider (saved keys act as automatic backups!)</label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.75rem' }}>
+            <button
+              type="button"
+              onClick={() => setProvider('groq')}
+              style={{
+                textAlign: 'left',
+                padding: '0.85rem 1rem',
+                borderRadius: '10px',
+                border: provider === 'groq' ? '2px solid #ea580c' : '1px solid #e2e8f0',
+                background: provider === 'groq' ? '#fff7ed' : '#ffffff',
+                cursor: 'pointer'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
+                <strong style={{ color: '#0f172a', fontSize: '0.9375rem' }}>Groq</strong>
+                <span className="badge badge-success" style={{ fontSize: '0.62rem' }}>Free &amp; Fast</span>
+              </div>
+              <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                No 503 spikes • Supports PDF, DOCX, TXT, MD &amp; pasted notes.
+              </div>
+            </button>
+
             <button
               type="button"
               onClick={() => setProvider('gemini')}
@@ -245,10 +277,10 @@ export default function AdminSettings() {
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
                 <strong style={{ color: '#0f172a', fontSize: '0.9375rem' }}>Google Gemini</strong>
-                <span className="badge badge-purple" style={{ fontSize: '0.65rem' }}>Recommended</span>
+                <span className="badge badge-purple" style={{ fontSize: '0.62rem' }}>Vision/PDF</span>
               </div>
               <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                Free tier available • Supports PDF, images, DOCX, TXT &amp; MD notes directly.
+                Supports scanned PDFs &amp; images natively. (Free tier can spike.)
               </div>
             </button>
 
@@ -266,14 +298,112 @@ export default function AdminSettings() {
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
                 <strong style={{ color: '#0f172a', fontSize: '0.9375rem' }}>OpenAI</strong>
-                <span className="badge badge-secondary" style={{ fontSize: '0.65rem' }}>Alternative</span>
+                <span className="badge badge-secondary" style={{ fontSize: '0.62rem' }}>Paid</span>
               </div>
               <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                Supports DOCX, TXT, MD &amp; pasted text notes.
+                Supports PDF, DOCX, TXT, MD &amp; pasted text notes.
               </div>
             </button>
           </div>
         </div>
+
+        {/* Groq Config */}
+        {provider === 'groq' && (
+          <div style={{
+            background: '#f8fafc',
+            border: '1px solid #e2e8f0',
+            borderRadius: '10px',
+            padding: '1.1rem',
+            marginBottom: '1.25rem'
+          }}>
+            <div className="form-group">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.375rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <label className="form-label" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <Key size={15} color="#ea580c" /> Groq API Key
+                </label>
+                <a
+                  href="https://console.groq.com/keys"
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ fontSize: '0.75rem', color: '#ea580c', fontWeight: '600', display: 'inline-flex', alignItems: 'center', gap: '0.25rem', textDecoration: 'none' }}
+                >
+                  Get free key at Groq Console <ExternalLink size={12} />
+                </a>
+              </div>
+
+              {settings?.hasGroqKey && (
+                <div style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0.45rem 0.75rem',
+                  background: '#ecfdf5',
+                  border: '1px solid #a7f3d0',
+                  borderRadius: '6px',
+                  fontSize: '0.8rem',
+                  marginBottom: '0.5rem'
+                }}>
+                  <span style={{ color: '#047857', fontWeight: '600', fontFamily: 'JetBrains Mono, monospace' }}>
+                    Saved: {settings.groqKeyMasked} ({settings.groqKeySource === 'settings' ? 'Settings' : '.env'})
+                  </span>
+                  {settings.groqKeySource === 'settings' && (
+                    <button
+                      type="button"
+                      onClick={() => handleClearKey('groq')}
+                      className="btn btn-outline-danger btn-sm"
+                      style={{ padding: '0.15rem 0.45rem', fontSize: '0.7rem' }}
+                      disabled={saving}
+                    >
+                      <Trash2 size={12} /> Remove
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div style={{ position: 'relative' }}>
+                <input
+                  type={showGroqKey ? 'text' : 'password'}
+                  value={groqApiKey}
+                  onChange={(e) => setGroqApiKey(e.target.value)}
+                  placeholder={settings?.hasGroqKey ? 'Paste new key to replace saved key...' : 'Paste your Groq API key (gsk_...)'}
+                  className="form-input"
+                  style={{ paddingRight: '2.5rem', fontFamily: 'JetBrains Mono, monospace', fontSize: '0.875rem' }}
+                  autoComplete="off"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowGroqKey(!showGroqKey)}
+                  style={{
+                    position: 'absolute',
+                    right: '0.65rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'transparent',
+                    border: 'none',
+                    color: '#64748b',
+                    cursor: 'pointer'
+                  }}
+                  title={showGroqKey ? 'Hide key' : 'Show key'}
+                >
+                  {showGroqKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Groq Model</label>
+              <select
+                value={groqModel}
+                onChange={(e) => setGroqModel(e.target.value)}
+                className="form-select"
+              >
+                <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (Recommended — Best Quality)</option>
+                <option value="openai/gpt-oss-20b">openai/gpt-oss-20b (Ultra Fast)</option>
+                <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b (Strong Coding &amp; Reasoning)</option>
+              </select>
+            </div>
+          </div>
+        )}
 
         {/* Gemini Config */}
         {provider === 'gemini' && (
