@@ -3,6 +3,16 @@ const AppSetting = require('../models/AppSetting');
 const { JWT_SECRET } = require('../middleware/auth');
 
 const SETTING_KEY = 'ai_config';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const DEPRECATED_GEMINI_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro']);
+
+function normalizeGeminiModel(model) {
+  const clean = typeof model === 'string' ? model.trim() : '';
+  if (!clean || DEPRECATED_GEMINI_MODELS.has(clean)) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return clean;
+}
 
 function getEncryptionKey() {
   return crypto.createHash('sha256').update(String(JWT_SECRET)).digest();
@@ -64,7 +74,7 @@ async function getEffectiveAIConfig() {
   const geminiKey = dbGeminiKey || envGeminiKey;
   const openaiKey = dbOpenaiKey || envOpenaiKey;
 
-  const geminiModel = (doc?.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const geminiModel = normalizeGeminiModel(doc?.gemini_model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
   const openaiModel = (doc?.openai_model || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
   const preferred = doc?.provider || 'gemini';
 
@@ -121,7 +131,7 @@ async function getPublicAISettings() {
 
   return {
     provider: doc?.provider || (envOpenaiKey && !envGeminiKey ? 'openai' : 'gemini'),
-    geminiModel: doc?.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    geminiModel: normalizeGeminiModel(doc?.gemini_model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL),
     openaiModel: doc?.openai_model || process.env.OPENAI_MODEL || 'gpt-4o-mini',
     hasGeminiKey: Boolean(dbGeminiKey || envGeminiKey),
     geminiKeySource: dbGeminiKey ? 'settings' : (envGeminiKey ? 'env' : null),
@@ -155,7 +165,7 @@ async function saveAISettings({
   }
 
   if (typeof geminiModel === 'string' && geminiModel.trim()) {
-    doc.gemini_model = geminiModel.trim();
+    doc.gemini_model = normalizeGeminiModel(geminiModel);
   }
   if (typeof openaiModel === 'string' && openaiModel.trim()) {
     doc.openai_model = openaiModel.trim();

@@ -18,7 +18,7 @@ const AppSettingSchema = new mongoose.Schema({
   },
   gemini_model: {
     type: String,
-    default: 'gemini-2.5-flash'
+    default: 'gemini-3.5-flash-lite'
   },
   openai_api_key_encrypted: {
     type: String,

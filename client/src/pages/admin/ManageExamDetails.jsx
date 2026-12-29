@@ -767,10 +767,17 @@ export default function ManageExamDetails() {
       {/* Add Module Modal */}
       {showAddModuleModal && (() => {
         const hasNewModuleNotes = Boolean(newModuleNotesFile || newModuleNotesText.trim());
-        const requestedTotal =
-          (Math.max(0, parseInt(newModuleMcqCount, 10) || 0)) +
-          (Math.max(0, parseInt(newModuleCodingCount, 10) || 0)) +
-          (Math.max(0, parseInt(newModuleTheoryCount, 10) || 0));
+        const safeMcqCount = Math.max(0, parseInt(newModuleMcqCount, 10) || 0);
+        const safeCodingCount = Math.max(0, parseInt(newModuleCodingCount, 10) || 0);
+        const safeTheoryCount = Math.max(0, parseInt(newModuleTheoryCount, 10) || 0);
+        const safeMcqMarks = Math.max(0, parseInt(newModuleMcqMarks, 10) || 0);
+        const safeCodingMarks = Math.max(0, parseInt(newModuleCodingMarks, 10) || 0);
+        const safeTheoryMarks = Math.max(0, parseInt(newModuleTheoryMarks, 10) || 0);
+        const mcqSubtotal = safeMcqCount * safeMcqMarks;
+        const codingSubtotal = safeCodingCount * safeCodingMarks;
+        const theorySubtotal = safeTheoryCount * safeTheoryMarks;
+        const requestedTotal = safeMcqCount + safeCodingCount + safeTheoryCount;
+        const requestedTotalMarks = mcqSubtotal + codingSubtotal + theorySubtotal;
 
         return (
           <div className="modal-overlay">
@@ -944,21 +951,24 @@ export default function ManageExamDetails() {
                         padding: '0.85rem',
                         marginTop: '0.85rem'
                       }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem', flexWrap: 'wrap', gap: '0.4rem' }}>
                           <span style={{ fontSize: '0.8125rem', fontWeight: '700', color: '#0f172a' }}>
                             Question Counts (enter 0 to skip)
                           </span>
-                          <span style={{ fontSize: '0.75rem', fontWeight: '600', color: '#7c3aed' }}>
-                            Total: {requestedTotal}
-                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.75rem', fontWeight: '700' }}>
+                            <span style={{ color: '#475569' }}>Total: {requestedTotal} Qs</span>
+                            <span className="badge badge-primary" style={{ fontSize: '0.72rem', padding: '0.18rem 0.55rem' }}>
+                              Total Marks: {requestedTotalMarks}
+                            </span>
+                          </div>
                         </div>
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                           {/* MCQ Row */}
                           <div style={{
                             display: 'grid',
-                            gridTemplateColumns: '90px 1fr 1fr',
-                            gap: '0.6rem',
+                            gridTemplateColumns: '78px 1fr 1fr 64px',
+                            gap: '0.5rem',
                             alignItems: 'center',
                             background: '#ffffff',
                             padding: '0.45rem 0.65rem',
@@ -989,13 +999,16 @@ export default function ManageExamDetails() {
                                 style={{ padding: '0.3rem 0.5rem', fontSize: '0.8125rem' }}
                               />
                             </div>
+                            <div style={{ textAlign: 'right', fontSize: '0.75rem', fontWeight: '700', color: mcqSubtotal > 0 ? '#047857' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                              = {mcqSubtotal}
+                            </div>
                           </div>
 
                           {/* Coding Row */}
                           <div style={{
                             display: 'grid',
-                            gridTemplateColumns: '90px 1fr 1fr',
-                            gap: '0.6rem',
+                            gridTemplateColumns: '78px 1fr 1fr 64px',
+                            gap: '0.5rem',
                             alignItems: 'center',
                             background: '#ffffff',
                             padding: '0.45rem 0.65rem',
@@ -1026,13 +1039,16 @@ export default function ManageExamDetails() {
                                 style={{ padding: '0.3rem 0.5rem', fontSize: '0.8125rem' }}
                               />
                             </div>
+                            <div style={{ textAlign: 'right', fontSize: '0.75rem', fontWeight: '700', color: codingSubtotal > 0 ? '#6d28d9' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                              = {codingSubtotal}
+                            </div>
                           </div>
 
                           {/* Theory Row */}
                           <div style={{
                             display: 'grid',
-                            gridTemplateColumns: '90px 1fr 1fr 1fr',
-                            gap: '0.5rem',
+                            gridTemplateColumns: '78px 1fr 1fr 1fr 64px',
+                            gap: '0.45rem',
                             alignItems: 'center',
                             background: '#ffffff',
                             padding: '0.45rem 0.65rem',
@@ -1040,8 +1056,8 @@ export default function ManageExamDetails() {
                             border: '1px solid #e2e8f0'
                           }}>
                             <span className="badge badge-primary" style={{ justifyContent: 'center' }}>THEORY</span>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Qty</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                              <span style={{ fontSize: '0.72rem', color: '#475569' }}>Qty</span>
                               <input
                                 type="number"
                                 min="0"
@@ -1049,30 +1065,33 @@ export default function ManageExamDetails() {
                                 value={newModuleTheoryCount}
                                 onChange={(e) => setNewModuleTheoryCount(e.target.value)}
                                 className="form-input"
-                                style={{ padding: '0.3rem 0.45rem', fontSize: '0.8125rem' }}
+                                style={{ padding: '0.3rem 0.4rem', fontSize: '0.8125rem' }}
                               />
                             </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Marks</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                              <span style={{ fontSize: '0.72rem', color: '#475569' }}>Pts</span>
                               <input
                                 type="number"
                                 min="1"
                                 value={newModuleTheoryMarks}
                                 onChange={(e) => setNewModuleTheoryMarks(e.target.value)}
                                 className="form-input"
-                                style={{ padding: '0.3rem 0.45rem', fontSize: '0.8125rem' }}
+                                style={{ padding: '0.3rem 0.4rem', fontSize: '0.8125rem' }}
                               />
                             </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Words</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
+                              <span style={{ fontSize: '0.72rem', color: '#475569' }}>Words</span>
                               <input
                                 type="number"
                                 min="20"
                                 value={newModuleWordLimit}
                                 onChange={(e) => setNewModuleWordLimit(e.target.value)}
                                 className="form-input"
-                                style={{ padding: '0.3rem 0.45rem', fontSize: '0.8125rem' }}
+                                style={{ padding: '0.3rem 0.4rem', fontSize: '0.8125rem' }}
                               />
+                            </div>
+                            <div style={{ textAlign: 'right', fontSize: '0.75rem', fontWeight: '700', color: theorySubtotal > 0 ? '#1d4ed8' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                              = {theorySubtotal}
                             </div>
                           </div>
                         </div>
@@ -1117,7 +1136,7 @@ export default function ManageExamDetails() {
                     {hasNewModuleNotes && requestedTotal > 0 ? (
                       <>
                         <Sparkles size={15} />
-                        {creatingModule ? 'Creating...' : `Create & Generate (${requestedTotal})`}
+                        {creatingModule ? 'Creating...' : `Create & Generate (${requestedTotal} Qs • ${requestedTotalMarks} Marks)`}
                       </>
                     ) : (
                       creatingModule ? 'Creating...' : 'Create Module'

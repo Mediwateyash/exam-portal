@@ -23,7 +23,7 @@ export default function AdminSettings() {
   const [settings, setSettings] = useState(null);
   const [provider, setProvider] = useState('gemini');
   const [geminiApiKey, setGeminiApiKey] = useState('');
-  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
+  const [geminiModel, setGeminiModel] = useState('gemini-3.5-flash-lite');
   const [openaiApiKey, setOpenaiApiKey] = useState('');
   const [openaiModel, setOpenaiModel] = useState('gpt-4o-mini');
 
@@ -39,7 +39,7 @@ export default function AdminSettings() {
       const data = await api.getAISettings();
       setSettings(data);
       setProvider(data.provider || 'gemini');
-      setGeminiModel(data.geminiModel || 'gemini-2.5-flash');
+      setGeminiModel(data.geminiModel || 'gemini-3.5-flash-lite');
       setOpenaiModel(data.openaiModel || 'gpt-4o-mini');
     } catch (err) {
       setErrorMessage(err.message || 'Failed to load AI settings.');
@@ -365,9 +365,9 @@ export default function AdminSettings() {
                 onChange={(e) => setGeminiModel(e.target.value)}
                 className="form-select"
               >
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended — Fast &amp; Accurate)</option>
-                <option value="gemini-2.5-pro">gemini-2.5-pro (Higher Reasoning)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Recommended — Fast &amp; Active)</option>
+                <option value="gemini-3.6-flash">gemini-3.6-flash (Higher Reasoning)</option>
+                <option value="gemini-3.8-flash">gemini-3.8-flash (Latest Flash)</option>
               </select>
             </div>
           </div>

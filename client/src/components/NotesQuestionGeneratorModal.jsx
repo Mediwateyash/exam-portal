@@ -98,10 +98,19 @@ export default function NotesQuestionGeneratorModal({
   }, []);
 
   const hasNotes = Boolean(notesFile || notesText.trim());
-  const totalRequested =
-    (Math.max(0, parseInt(mcqCount, 10) || 0)) +
-    (Math.max(0, parseInt(theoryCount, 10) || 0)) +
-    (Math.max(0, parseInt(codingCount, 10) || 0));
+  const safeMcqCount = Math.max(0, parseInt(mcqCount, 10) || 0);
+  const safeCodingCount = Math.max(0, parseInt(codingCount, 10) || 0);
+  const safeTheoryCount = Math.max(0, parseInt(theoryCount, 10) || 0);
+  const safeMcqMarks = Math.max(0, parseInt(mcqMarks, 10) || 0);
+  const safeCodingMarks = Math.max(0, parseInt(codingMarks, 10) || 0);
+  const safeTheoryMarks = Math.max(0, parseInt(theoryMarks, 10) || 0);
+
+  const mcqSubtotal = safeMcqCount * safeMcqMarks;
+  const codingSubtotal = safeCodingCount * safeCodingMarks;
+  const theorySubtotal = safeTheoryCount * safeTheoryMarks;
+
+  const totalRequested = safeMcqCount + safeTheoryCount + safeCodingCount;
+  const totalEstimatedMarks = mcqSubtotal + codingSubtotal + theorySubtotal;
 
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0];
@@ -435,8 +444,8 @@ export default function NotesQuestionGeneratorModal({
                   {/* MCQ */}
                   <div style={{
                     display: 'grid',
-                    gridTemplateColumns: '110px 1fr 1fr',
-                    gap: '0.75rem',
+                    gridTemplateColumns: '95px 1fr 1fr 82px',
+                    gap: '0.65rem',
                     alignItems: 'center',
                     background: '#ffffff',
                     padding: '0.6rem 0.85rem',
@@ -468,13 +477,16 @@ export default function NotesQuestionGeneratorModal({
                         style={{ padding: '0.35rem 0.6rem' }}
                       />
                     </div>
+                    <div style={{ textAlign: 'right', fontSize: '0.78rem', fontWeight: '700', color: mcqSubtotal > 0 ? '#047857' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                      = {mcqSubtotal} pts
+                    </div>
                   </div>
 
                   {/* Coding */}
                   <div style={{
                     display: 'grid',
-                    gridTemplateColumns: '110px 1fr 1fr',
-                    gap: '0.75rem',
+                    gridTemplateColumns: '95px 1fr 1fr 82px',
+                    gap: '0.65rem',
                     alignItems: 'center',
                     background: '#ffffff',
                     padding: '0.6rem 0.85rem',
@@ -506,13 +518,16 @@ export default function NotesQuestionGeneratorModal({
                         style={{ padding: '0.35rem 0.6rem' }}
                       />
                     </div>
+                    <div style={{ textAlign: 'right', fontSize: '0.78rem', fontWeight: '700', color: codingSubtotal > 0 ? '#6d28d9' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                      = {codingSubtotal} pts
+                    </div>
                   </div>
 
                   {/* Theory */}
                   <div style={{
                     display: 'grid',
-                    gridTemplateColumns: '110px 1fr 1fr 1fr',
-                    gap: '0.75rem',
+                    gridTemplateColumns: '95px 1fr 1fr 1fr 82px',
+                    gap: '0.6rem',
                     alignItems: 'center',
                     background: '#ffffff',
                     padding: '0.6rem 0.85rem',
@@ -520,7 +535,7 @@ export default function NotesQuestionGeneratorModal({
                     border: '1px solid #e2e8f0'
                   }}>
                     <span className="badge badge-primary" style={{ justifyContent: 'center' }}>THEORY</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                       <span style={{ fontSize: '0.8125rem', color: '#475569', whiteSpace: 'nowrap' }}>Count:</span>
                       <input
                         type="number"
@@ -529,10 +544,10 @@ export default function NotesQuestionGeneratorModal({
                         value={theoryCount}
                         onChange={(e) => setTheoryCount(e.target.value)}
                         className="form-input"
-                        style={{ padding: '0.35rem 0.6rem' }}
+                        style={{ padding: '0.35rem 0.5rem' }}
                       />
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                       <span style={{ fontSize: '0.8125rem', color: '#475569', whiteSpace: 'nowrap' }}>Marks:</span>
                       <input
                         type="number"
@@ -541,10 +556,10 @@ export default function NotesQuestionGeneratorModal({
                         value={theoryMarks}
                         onChange={(e) => setTheoryMarks(e.target.value)}
                         className="form-input"
-                        style={{ padding: '0.35rem 0.6rem' }}
+                        style={{ padding: '0.35rem 0.5rem' }}
                       />
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                       <span style={{ fontSize: '0.8125rem', color: '#475569', whiteSpace: 'nowrap' }}>Words:</span>
                       <input
                         type="number"
@@ -553,8 +568,11 @@ export default function NotesQuestionGeneratorModal({
                         value={wordLimit}
                         onChange={(e) => setWordLimit(e.target.value)}
                         className="form-input"
-                        style={{ padding: '0.35rem 0.6rem' }}
+                        style={{ padding: '0.35rem 0.5rem' }}
                       />
+                    </div>
+                    <div style={{ textAlign: 'right', fontSize: '0.78rem', fontWeight: '700', color: theorySubtotal > 0 ? '#1d4ed8' : '#94a3b8', whiteSpace: 'nowrap' }}>
+                      = {theorySubtotal} pts
                     </div>
                   </div>
                 </div>
@@ -583,8 +601,11 @@ export default function NotesQuestionGeneratorModal({
                     </select>
                   </div>
 
-                  <div style={{ fontSize: '0.8125rem', fontWeight: '700', color: '#0f172a' }}>
-                    Total Questions: <span style={{ color: '#2563eb' }}>{totalRequested}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', fontSize: '0.8125rem', fontWeight: '700', color: '#0f172a' }}>
+                    <span>Total Questions: <span style={{ color: '#2563eb' }}>{totalRequested}</span></span>
+                    <span className="badge badge-primary" style={{ fontSize: '0.78rem', padding: '0.25rem 0.65rem' }}>
+                      Total Marks: {totalEstimatedMarks}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -767,7 +788,7 @@ export default function NotesQuestionGeneratorModal({
               disabled={!hasNotes || totalRequested === 0}
             >
               <Sparkles size={16} />
-              Generate {totalRequested > 0 ? `${totalRequested} Questions` : 'Questions'}
+              Generate {totalRequested > 0 ? `${totalRequested} Qs (${totalEstimatedMarks} Marks)` : 'Questions'}
             </button>
           )}
 

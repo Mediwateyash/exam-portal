@@ -252,10 +252,10 @@ Output ONLY a single valid JSON object with no markdown prose, no comments, and 
 ${notesSection}`;
 }
 
-async function callGemini({ apiKey, model = 'gemini-2.5-flash', prompt, inlinePart = null, jsonMode = false }) {
+async function callGemini({ apiKey, model = 'gemini-3.5-flash-lite', prompt, inlinePart = null, jsonMode = false }) {
   const resolvedKey = (apiKey || process.env.GEMINI_API_KEY || '').trim();
-  const resolvedModel = (model || process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent?key=${encodeURIComponent(resolvedKey)}`;
+  const resolvedModel = (model || process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent`;
 
   const parts = [{ text: prompt }];
   if (inlinePart) {
@@ -268,16 +268,16 @@ async function callGemini({ apiKey, model = 'gemini-2.5-flash', prompt, inlinePa
   }
 
   const body = {
-    contents: [{ parts }],
-    generationConfig: {
-      temperature: jsonMode ? 0.35 : 0.6,
-      ...(jsonMode ? { responseMimeType: 'application/json' } : {})
-    }
+    contents: [{ role: 'user', parts }],
+    ...(jsonMode ? { generationConfig: { responseMimeType: 'application/json' } } : {})
   };
 
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': resolvedKey
+    },
     body: JSON.stringify(body)
   });
 
@@ -547,7 +547,7 @@ async function testAIConnection({ provider, apiKey, model } = {}) {
   const targetKey = (apiKey && apiKey.trim()) ? apiKey.trim() : effective.apiKey;
   const targetModel = (model && model.trim())
     ? model.trim()
-    : (targetProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash');
+    : (targetProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-3.5-flash-lite');
 
   if (!targetKey) {
     throw new Error(`No ${targetProvider === 'gemini' ? 'Gemini' : 'OpenAI'} API key provided or saved yet.`);
