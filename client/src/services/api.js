@@ -100,7 +100,15 @@ export const api = {
     const searchParams = new URLSearchParams(params);
     const qs = searchParams.toString() ? `?${searchParams.toString()}` : '';
     return request(`/telemetry/logs${qs}`);
-  }
+  },
+
+  // AI Module Description & Notes -> Question Generator
+  getAIStatus: () => request('/ai/status'),
+  getAISettings: () => request('/ai/settings'),
+  saveAISettings: (payload) => request('/ai/settings', { method: 'PUT', body: payload }),
+  testAIConnection: (payload = {}) => request('/ai/test', { method: 'POST', body: payload }),
+  generateModuleDescription: (payload) => request('/ai/generate-description', { method: 'POST', body: payload }),
+  generateQuestionsFromNotes: (payload) => request('/ai/generate-questions', { method: 'POST', body: payload })
 };
 
 export default api;

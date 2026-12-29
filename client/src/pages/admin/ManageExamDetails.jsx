@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../../services/api';
 import JsonImporter from '../../components/JsonImporter';
+import NotesQuestionGeneratorModal, { readFileAsPayload } from '../../components/NotesQuestionGeneratorModal';
 import { 
   ArrowLeft, 
   Layers, 
@@ -19,7 +20,11 @@ import {
   FileText,
   ChevronDown,
   ChevronUp,
-  AlertCircle
+  AlertCircle,
+  Sparkles,
+  Upload,
+  Loader2,
+  X
 } from 'lucide-react';
 
 export default function ManageExamDetails() {
@@ -31,14 +36,31 @@ export default function ManageExamDetails() {
 
   // Modals state
   const [importTargetModule, setImportTargetModule] = useState(null);
+  const [notesModalState, setNotesModalState] = useState(null); // { module, initialNotesFile, initialNotesText, initialConfig, autoStart }
   const [showAddModuleModal, setShowAddModuleModal] = useState(false);
   const [showAddQuestionModal, setShowAddQuestionModal] = useState(null); // moduleId
   const [collapsedModules, setCollapsedModules] = useState({});
 
   // Add Module Form
+  const addModuleFileRef = useRef(null);
   const [newModuleTitle, setNewModuleTitle] = useState('');
   const [newModuleDesc, setNewModuleDesc] = useState('');
   const [newModuleOrder, setNewModuleOrder] = useState(1);
+  const [generatingDesc, setGeneratingDesc] = useState(false);
+  const [descNotice, setDescNotice] = useState('');
+  const [creatingModule, setCreatingModule] = useState(false);
+  const [newModuleNotesMode, setNewModuleNotesMode] = useState('none'); // 'none' | 'upload' | 'paste'
+  const [newModuleNotesFile, setNewModuleNotesFile] = useState(null);
+  const [newModuleNotesText, setNewModuleNotesText] = useState('');
+  const [newModuleNotesError, setNewModuleNotesError] = useState('');
+  const [newModuleMcqCount, setNewModuleMcqCount] = useState(5);
+  const [newModuleCodingCount, setNewModuleCodingCount] = useState(0);
+  const [newModuleTheoryCount, setNewModuleTheoryCount] = useState(2);
+  const [newModuleMcqMarks, setNewModuleMcqMarks] = useState(2);
+  const [newModuleCodingMarks, setNewModuleCodingMarks] = useState(15);
+  const [newModuleTheoryMarks, setNewModuleTheoryMarks] = useState(10);
+  const [newModuleWordLimit, setNewModuleWordLimit] = useState(150);
+  const [newModuleDifficulty, setNewModuleDifficulty] = useState('Mixed');
 
   // Manual Question Form
   const [manualQType, setManualQType] = useState('theory');
@@ -77,21 +99,118 @@ export default function ManageExamDetails() {
     setCollapsedModules((prev) => ({ ...prev, [modId]: !prev[modId] }));
   };
 
+  const resetAddModuleForm = () => {
+    setNewModuleTitle('');
+    setNewModuleDesc('');
+    setDescNotice('');
+    setNewModuleNotesMode('none');
+    setNewModuleNotesFile(null);
+    setNewModuleNotesText('');
+    setNewModuleNotesError('');
+    setNewModuleMcqCount(5);
+    setNewModuleCodingCount(0);
+    setNewModuleTheoryCount(2);
+    setNewModuleMcqMarks(2);
+    setNewModuleCodingMarks(15);
+    setNewModuleTheoryMarks(10);
+    setNewModuleWordLimit(150);
+    setNewModuleDifficulty('Mixed');
+  };
+
+  const handleGenerateModuleDescription = async () => {
+    if (!newModuleTitle.trim()) {
+      setDescNotice('Enter a module title first.');
+      return;
+    }
+    setGeneratingDesc(true);
+    setDescNotice('');
+    try {
+      const res = await api.generateModuleDescription({
+        moduleTitle: newModuleTitle.trim(),
+        examTitle: examData?.title || '',
+        notesText: newModuleNotesText.trim(),
+        file: newModuleNotesFile ? {
+          fileName: newModuleNotesFile.fileName,
+          mimeType: newModuleNotesFile.mimeType,
+          contentBase64: newModuleNotesFile.contentBase64
+        } : null
+      });
+      if (res.description) {
+        setNewModuleDesc(res.description);
+        setDescNotice(res.source === 'ai' ? 'Generated with AI' : 'Generated from title');
+      }
+    } catch (err) {
+      setDescNotice(err.message || 'Could not generate description.');
+    } finally {
+      setGeneratingDesc(false);
+    }
+  };
+
+  const handleAddModuleNotesUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setNewModuleNotesError('');
+    try {
+      const payload = await readFileAsPayload(file);
+      setNewModuleNotesFile(payload);
+      setNewModuleNotesMode('upload');
+    } catch (err) {
+      setNewModuleNotesError(err.message || 'Failed to read notes file.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
   const handleCreateModule = async (e) => {
     e.preventDefault();
-    if (!newModuleTitle.trim()) return;
+    if (!newModuleTitle.trim() || creatingModule) return;
+
+    const hasNotes = Boolean(newModuleNotesFile || newModuleNotesText.trim());
+    const counts = {
+      mcq: Math.max(0, parseInt(newModuleMcqCount, 10) || 0),
+      coding: Math.max(0, parseInt(newModuleCodingCount, 10) || 0),
+      theory: Math.max(0, parseInt(newModuleTheoryCount, 10) || 0)
+    };
+    const totalRequested = counts.mcq + counts.coding + counts.theory;
+
+    setCreatingModule(true);
     try {
-      await api.addModule(id, {
+      const res = await api.addModule(id, {
         title: newModuleTitle.trim(),
         description: newModuleDesc.trim(),
         order_num: newModuleOrder
       });
+      const createdModule = res.module;
+      const pendingFile = newModuleNotesFile;
+      const pendingText = newModuleNotesText.trim();
+      const pendingConfig = {
+        counts,
+        marks: {
+          mcq: Math.max(1, parseInt(newModuleMcqMarks, 10) || 2),
+          coding: Math.max(1, parseInt(newModuleCodingMarks, 10) || 15),
+          theory: Math.max(1, parseInt(newModuleTheoryMarks, 10) || 10)
+        },
+        wordLimit: Math.max(20, parseInt(newModuleWordLimit, 10) || 150),
+        difficulty: newModuleDifficulty
+      };
+
       setShowAddModuleModal(false);
-      setNewModuleTitle('');
-      setNewModuleDesc('');
+      resetAddModuleForm();
       await loadExam();
+
+      if (hasNotes && totalRequested > 0 && createdModule) {
+        setNotesModalState({
+          module: createdModule,
+          initialNotesFile: pendingFile,
+          initialNotesText: pendingText,
+          initialConfig: pendingConfig,
+          autoStart: true
+        });
+      }
     } catch (err) {
       alert(err.message || 'Failed to add module.');
+    } finally {
+      setCreatingModule(false);
     }
   };
 
@@ -390,7 +509,18 @@ export default function ManageExamDetails() {
                       </div>
 
                       {/* Module Actions */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => setNotesModalState({ module: mod, autoStart: false })}
+                          className="btn btn-outline-primary btn-sm"
+                          style={{ borderColor: '#c4b5fd', color: '#7c3aed' }}
+                          title="Upload notes and generate questions"
+                        >
+                          <Upload size={15} />
+                          Upload Notes
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => setImportTargetModule(mod)}
@@ -441,7 +571,16 @@ export default function ManageExamDetails() {
                             <p style={{ fontSize: '0.8125rem', color: '#64748b', marginBottom: '1rem' }}>
                               Import questions via JSON or add them manually.
                             </p>
-                            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem' }}>
+                            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => setNotesModalState({ module: mod, autoStart: false })}
+                                className="btn btn-sm"
+                                style={{ background: '#7c3aed', color: '#ffffff' }}
+                              >
+                                <Upload size={14} />
+                                Upload Notes
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => setImportTargetModule(mod)}
@@ -626,64 +765,384 @@ export default function ManageExamDetails() {
       )}
 
       {/* Add Module Modal */}
-      {showAddModuleModal && (
-        <div className="modal-overlay">
-          <div className="modal-content" style={{ maxWidth: '520px' }}>
-            <div className="modal-header">
-              <h3 style={{ fontSize: '1.125rem', fontWeight: '700' }}>Add Module to Examination</h3>
-            </div>
-            <form onSubmit={handleCreateModule}>
-              <div className="modal-body">
-                <div className="form-group">
-                  <label className="form-label">Module Title <span style={{ color: '#ef4444' }}>*</span></label>
-                  <input
-                    type="text"
-                    value={newModuleTitle}
-                    onChange={(e) => setNewModuleTitle(e.target.value)}
-                    placeholder="e.g. JavaScript Fundamentals & Closures"
-                    className="form-input"
-                    required
-                  />
-                </div>
+      {showAddModuleModal && (() => {
+        const hasNewModuleNotes = Boolean(newModuleNotesFile || newModuleNotesText.trim());
+        const requestedTotal =
+          (Math.max(0, parseInt(newModuleMcqCount, 10) || 0)) +
+          (Math.max(0, parseInt(newModuleCodingCount, 10) || 0)) +
+          (Math.max(0, parseInt(newModuleTheoryCount, 10) || 0));
 
-                <div className="form-group">
-                  <label className="form-label">Module Description</label>
-                  <textarea
-                    value={newModuleDesc}
-                    onChange={(e) => setNewModuleDesc(e.target.value)}
-                    placeholder="Topics covered in this module..."
-                    className="form-textarea"
-                    style={{ minHeight: '80px' }}
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">Order / Position</label>
-                  <input
-                    type="number"
-                    value={newModuleOrder}
-                    onChange={(e) => setNewModuleOrder(parseInt(e.target.value, 10))}
-                    className="form-input"
-                    min="1"
-                  />
-                </div>
-              </div>
-
-              <div className="modal-footer">
+        return (
+          <div className="modal-overlay">
+            <div className="modal-content" style={{ maxWidth: '600px', width: '95%' }}>
+              <div className="modal-header">
+                <h3 style={{ fontSize: '1.125rem', fontWeight: '700' }}>Add Module to Examination</h3>
                 <button
                   type="button"
-                  onClick={() => setShowAddModuleModal(false)}
-                  className="btn btn-secondary"
+                  onClick={() => {
+                    setShowAddModuleModal(false);
+                    resetAddModuleForm();
+                  }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '0.35rem', border: 'none' }}
                 >
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Create Module
+                  <X size={18} />
                 </button>
               </div>
-            </form>
+              <form onSubmit={handleCreateModule}>
+                <div className="modal-body" style={{ maxHeight: '68vh', overflowY: 'auto' }}>
+                  <div className="form-group">
+                    <label className="form-label">Module Title <span style={{ color: '#ef4444' }}>*</span></label>
+                    <input
+                      type="text"
+                      value={newModuleTitle}
+                      onChange={(e) => setNewModuleTitle(e.target.value)}
+                      placeholder="e.g. Condition Statement and Loops"
+                      className="form-input"
+                      required
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.375rem', gap: '0.5rem' }}>
+                      <label className="form-label" style={{ margin: 0 }}>Module Description</label>
+                      <button
+                        type="button"
+                        onClick={handleGenerateModuleDescription}
+                        disabled={generatingDesc}
+                        className="btn btn-outline-primary btn-sm"
+                        style={{ fontSize: '0.75rem', padding: '0.25rem 0.65rem', borderColor: '#c4b5fd', color: '#7c3aed' }}
+                      >
+                        {generatingDesc ? (
+                          <Loader2 size={13} style={{ animation: 'spin 0.8s linear infinite' }} />
+                        ) : (
+                          <Sparkles size={13} />
+                        )}
+                        {generatingDesc ? 'Generating...' : 'Generate Description'}
+                      </button>
+                    </div>
+                    <textarea
+                      value={newModuleDesc}
+                      onChange={(e) => {
+                        setNewModuleDesc(e.target.value);
+                        if (descNotice) setDescNotice('');
+                      }}
+                      placeholder="Topics covered in this module..."
+                      className="form-textarea"
+                      style={{ minHeight: '80px' }}
+                    />
+                    {descNotice && (
+                      <div style={{ fontSize: '0.75rem', color: '#6d28d9', marginTop: '0.3rem' }}>
+                        {descNotice}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label">Order / Position</label>
+                    <input
+                      type="number"
+                      value={newModuleOrder}
+                      onChange={(e) => setNewModuleOrder(parseInt(e.target.value, 10) || 1)}
+                      className="form-input"
+                      min="1"
+                    />
+                  </div>
+
+                  {/* Upload Notes & Auto-Generate Questions Section */}
+                  <div style={{
+                    borderTop: '1px solid #e2e8f0',
+                    paddingTop: '1rem',
+                    marginTop: '0.5rem'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <div>
+                        <label className="form-label" style={{ margin: 0 }}>Notes for Question Generation (Optional)</label>
+                        <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
+                          Upload notes, choose question counts, then press <strong>Enter</strong> to start generating.
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.4rem' }}>
+                        <input
+                          ref={addModuleFileRef}
+                          type="file"
+                          accept=".txt,.md,.pdf,.docx,.csv,.json,.png,.jpg,.jpeg,.webp"
+                          onChange={handleAddModuleNotesUpload}
+                          style={{ display: 'none' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => addModuleFileRef.current?.click()}
+                          className="btn btn-outline-primary btn-sm"
+                          style={{ borderColor: '#c4b5fd', color: '#7c3aed' }}
+                        >
+                          <Upload size={14} />
+                          Upload Notes
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNewModuleNotesMode(newModuleNotesMode === 'paste' ? 'none' : 'paste')}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          {newModuleNotesMode === 'paste' ? 'Hide Paste Box' : 'Paste Text'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {newModuleNotesError && (
+                      <div className="alert alert-danger" style={{ marginTop: '0.75rem', padding: '0.5rem 0.75rem', fontSize: '0.8125rem' }}>
+                        <AlertCircle size={15} />
+                        <span>{newModuleNotesError}</span>
+                      </div>
+                    )}
+
+                    {newModuleNotesFile && (
+                      <div style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '0.6rem 0.85rem',
+                        background: '#f5f3ff',
+                        border: '1px solid #ddd6fe',
+                        borderRadius: '8px',
+                        marginTop: '0.75rem'
+                      }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8125rem' }}>
+                          <FileText size={16} color="#7c3aed" />
+                          <strong style={{ color: '#1e293b' }}>{newModuleNotesFile.fileName}</strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setNewModuleNotesFile(null)}
+                          className="btn btn-outline-danger btn-sm"
+                          style={{ padding: '0.2rem 0.4rem' }}
+                          title="Remove file"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    )}
+
+                    {newModuleNotesMode === 'paste' && (
+                      <div style={{ marginTop: '0.75rem' }}>
+                        <textarea
+                          value={newModuleNotesText}
+                          onChange={(e) => setNewModuleNotesText(e.target.value)}
+                          placeholder="Paste your module notes here..."
+                          className="form-textarea"
+                          style={{ minHeight: '100px', fontSize: '0.875rem' }}
+                        />
+                      </div>
+                    )}
+
+                    {/* Reveal question count boxes right after notes are uploaded or pasted */}
+                    {hasNewModuleNotes && (
+                      <div style={{
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '10px',
+                        padding: '0.85rem',
+                        marginTop: '0.85rem'
+                      }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.65rem' }}>
+                          <span style={{ fontSize: '0.8125rem', fontWeight: '700', color: '#0f172a' }}>
+                            Question Counts (enter 0 to skip)
+                          </span>
+                          <span style={{ fontSize: '0.75rem', fontWeight: '600', color: '#7c3aed' }}>
+                            Total: {requestedTotal}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                          {/* MCQ Row */}
+                          <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: '90px 1fr 1fr',
+                            gap: '0.6rem',
+                            alignItems: 'center',
+                            background: '#ffffff',
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '6px',
+                            border: '1px solid #e2e8f0'
+                          }}>
+                            <span className="badge badge-success" style={{ justifyContent: 'center' }}>MCQ</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Count</span>
+                              <input
+                                type="number"
+                                min="0"
+                                max="50"
+                                value={newModuleMcqCount}
+                                onChange={(e) => setNewModuleMcqCount(e.target.value)}
+                                className="form-input"
+                                style={{ padding: '0.3rem 0.5rem', fontSize: '0.8125rem' }}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Marks</span>
+                              <input
+                                type="number"
+                                min="1"
+                                value={newModuleMcqMarks}
+                                onChange={(e) => setNewModuleMcqMarks(e.target.value)}
+                                className="form-input"
+                                style={{ padding: '0.3rem 0.5rem', fontSize: '0.8125rem' }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Coding Row */}
+                          <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: '90px 1fr 1fr',
+                            gap: '0.6rem',
+                            alignItems: 'center',
+                            background: '#ffffff',
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '6px',
+                            border: '1px solid #e2e8f0'
+                          }}>
+                            <span className="badge badge-purple" style={{ justifyContent: 'center' }}>CODING</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Count</span>
+                              <input
+                                type="number"
+                                min="0"
+                                max="20"
+                                value={newModuleCodingCount}
+                                onChange={(e) => setNewModuleCodingCount(e.target.value)}
+                                className="form-input"
+                                style={{ padding: '0.3rem 0.5rem', fontSize: '0.8125rem' }}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Marks</span>
+                              <input
+                                type="number"
+                                min="1"
+                                value={newModuleCodingMarks}
+                                onChange={(e) => setNewModuleCodingMarks(e.target.value)}
+                                className="form-input"
+                                style={{ padding: '0.3rem 0.5rem', fontSize: '0.8125rem' }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* Theory Row */}
+                          <div style={{
+                            display: 'grid',
+                            gridTemplateColumns: '90px 1fr 1fr 1fr',
+                            gap: '0.5rem',
+                            alignItems: 'center',
+                            background: '#ffffff',
+                            padding: '0.45rem 0.65rem',
+                            borderRadius: '6px',
+                            border: '1px solid #e2e8f0'
+                          }}>
+                            <span className="badge badge-primary" style={{ justifyContent: 'center' }}>THEORY</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Qty</span>
+                              <input
+                                type="number"
+                                min="0"
+                                max="30"
+                                value={newModuleTheoryCount}
+                                onChange={(e) => setNewModuleTheoryCount(e.target.value)}
+                                className="form-input"
+                                style={{ padding: '0.3rem 0.45rem', fontSize: '0.8125rem' }}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Marks</span>
+                              <input
+                                type="number"
+                                min="1"
+                                value={newModuleTheoryMarks}
+                                onChange={(e) => setNewModuleTheoryMarks(e.target.value)}
+                                className="form-input"
+                                style={{ padding: '0.3rem 0.45rem', fontSize: '0.8125rem' }}
+                              />
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+                              <span style={{ fontSize: '0.75rem', color: '#475569' }}>Words</span>
+                              <input
+                                type="number"
+                                min="20"
+                                value={newModuleWordLimit}
+                                onChange={(e) => setNewModuleWordLimit(e.target.value)}
+                                className="form-input"
+                                style={{ padding: '0.3rem 0.45rem', fontSize: '0.8125rem' }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.6rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                            <span style={{ fontSize: '0.75rem', color: '#475569', fontWeight: '600' }}>Difficulty:</span>
+                            <select
+                              value={newModuleDifficulty}
+                              onChange={(e) => setNewModuleDifficulty(e.target.value)}
+                              className="form-select"
+                              style={{ width: 'auto', padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
+                            >
+                              <option value="Easy">Easy</option>
+                              <option value="Medium">Medium</option>
+                              <option value="Hard">Hard</option>
+                              <option value="Mixed">Mixed</option>
+                            </select>
+                          </div>
+                          <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                            Press <strong>Enter</strong> to create module &amp; generate
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="modal-footer">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddModuleModal(false);
+                      resetAddModuleForm();
+                    }}
+                    className="btn btn-secondary"
+                    disabled={creatingModule}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={creatingModule}>
+                    {hasNewModuleNotes && requestedTotal > 0 ? (
+                      <>
+                        <Sparkles size={15} />
+                        {creatingModule ? 'Creating...' : `Create & Generate (${requestedTotal})`}
+                      </>
+                    ) : (
+                      creatingModule ? 'Creating...' : 'Create Module'
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
+        );
+      })()}
+
+      {/* Notes Upload & Question Generator Modal */}
+      {notesModalState && (
+        <NotesQuestionGeneratorModal
+          moduleId={notesModalState.module.id}
+          moduleTitle={notesModalState.module.title}
+          initialNotesFile={notesModalState.initialNotesFile || null}
+          initialNotesText={notesModalState.initialNotesText || ''}
+          initialConfig={notesModalState.initialConfig || null}
+          autoStart={Boolean(notesModalState.autoStart)}
+          onClose={() => setNotesModalState(null)}
+          onImportSuccess={() => loadExam()}
+          onOpenJsonImporter={() => setImportTargetModule(notesModalState.module)}
+        />
       )}
 
       {/* JSON Question Importer Modal */}

@@ -19,6 +19,7 @@ import ManageExamDetails from './pages/admin/ManageExamDetails';
 import SubmissionsList from './pages/admin/SubmissionsList';
 import EvaluateSubmission from './pages/admin/EvaluateSubmission';
 import LiveTelemetry from './pages/admin/LiveTelemetry';
+import AdminSettings from './pages/admin/Settings';
 
 // Student Pages
 import StudentDashboard from './pages/student/Dashboard';
@@ -119,6 +120,14 @@ export default function App() {
               element={
                 <ProtectedRoute requiredRole="admin">
                   <LiveTelemetry />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/settings"
+              element={
+                <ProtectedRoute requiredRole="admin">
+                  <AdminSettings />
                 </ProtectedRoute>
               }
             />

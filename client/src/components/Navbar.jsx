@@ -11,7 +11,8 @@ import {
   CheckSquare, 
   LogOut, 
   User, 
-  ShieldCheck
+  ShieldCheck,
+  Settings
 } from 'lucide-react';
 
 export default function Navbar() {
@@ -135,6 +136,14 @@ export default function Navbar() {
                 >
                   <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
                   Telemetry
+                </Link>
+                <Link
+                  to="/admin/settings"
+                  className={`btn btn-sm ${isActive('/admin/settings') ? 'btn-primary' : 'btn-secondary'}`}
+                  title="AI & API Key Settings"
+                >
+                  <Settings size={16} />
+                  Settings
                 </Link>
               </>
             ) : (

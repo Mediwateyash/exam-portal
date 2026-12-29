@@ -12,6 +12,7 @@ const studentRoutes = require('./routes/student');
 const submissionsRoutes = require('./routes/submissions');
 const resultsRoutes = require('./routes/results');
 const telemetryRoutes = require('./routes/telemetry');
+const aiRoutes = require('./routes/ai');
 const telegramBot = require('./services/telegramBot');
 
 const app = express();
@@ -47,6 +48,7 @@ app.use('/api/student', studentRoutes);
 app.use('/api/submissions', submissionsRoutes);
 app.use('/api/results', resultsRoutes);
 app.use('/api/telemetry', telemetryRoutes);
+app.use('/api/ai', aiRoutes);
 
 // Static frontend build serve
 const clientDist = path.resolve(__dirname, '../client/dist');

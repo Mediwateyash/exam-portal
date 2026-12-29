@@ -1,0 +1,573 @@
+const zlib = require('zlib');
+const { validateQuestion } = require('../utils/questionValidator');
+const { getEffectiveAIConfig } = require('./aiConfigStore');
+
+const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.json', '.js', '.py', '.java', '.cpp', '.c', '.sql', '.html', '.css']);
+const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+
+async function getAIStatus() {
+  const cfg = await getEffectiveAIConfig();
+  return {
+    configured: cfg.configured,
+    provider: cfg.configured ? cfg.provider : null,
+    model: cfg.configured ? cfg.model : null,
+    source: cfg.source
+  };
+}
+
+function getExtension(fileName = '') {
+  const dot = fileName.lastIndexOf('.');
+  return dot >= 0 ? fileName.slice(dot).toLowerCase() : '';
+}
+
+function decodeXmlEntities(str) {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(parseInt(num, 10)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/**
+ * Extract plain text from a .docx buffer using built-in zlib (no external packages).
+ */
+function extractTextFromDocx(buffer) {
+  // Locate End of Central Directory record (signature 0x06054b50)
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, buffer.length - 65557);
+  for (let i = buffer.length - 22; i >= minOffset; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error('Invalid DOCX archive (missing central directory).');
+  }
+
+  const totalEntries = buffer.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buffer.readUInt32LE(eocdOffset + 16);
+  let cursor = cdOffset;
+
+  for (let i = 0; i < totalEntries; i++) {
+    if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== 0x02014b50) {
+      break;
+    }
+    const compressionMethod = buffer.readUInt16LE(cursor + 10);
+    const compressedSize = buffer.readUInt32LE(cursor + 20);
+    const fileNameLen = buffer.readUInt16LE(cursor + 28);
+    const extraLen = buffer.readUInt16LE(cursor + 30);
+    const commentLen = buffer.readUInt16LE(cursor + 32);
+    const localHeaderOffset = buffer.readUInt32LE(cursor + 42);
+    const entryName = buffer.toString('utf8', cursor + 46, cursor + 46 + fileNameLen);
+
+    if (entryName === 'word/document.xml') {
+      const localFileNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
+      const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
+      const dataStart = localHeaderOffset + 30 + localFileNameLen + localExtraLen;
+      const compressed = buffer.subarray(dataStart, dataStart + compressedSize);
+
+      let xmlBuffer;
+      if (compressionMethod === 0) {
+        xmlBuffer = compressed;
+      } else if (compressionMethod === 8) {
+        xmlBuffer = zlib.inflateRawSync(compressed);
+      } else {
+        throw new Error(`Unsupported DOCX compression method: ${compressionMethod}`);
+      }
+
+      const xml = xmlBuffer.toString('utf8');
+      const withBreaks = xml
+        .replace(/<\/w:p>/g, '\n')
+        .replace(/<w:br[^>]*\/>/g, '\n')
+        .replace(/<w:tab[^>]*\/>/g, '\t')
+        .replace(/<[^>]+>/g, '');
+
+      return decodeXmlEntities(withBreaks).replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    cursor += 46 + fileNameLen + extraLen + commentLen;
+  }
+
+  throw new Error('Could not find document text inside the DOCX file.');
+}
+
+/**
+ * Normalizes pasted notes text and/or an uploaded file into text or multimodal inline data.
+ */
+function extractNotesPayload({ notesText = '', file = null } = {}) {
+  const cleanText = typeof notesText === 'string' ? notesText.trim() : '';
+  let extractedText = cleanText;
+  let inlinePart = null;
+  let fileLabel = null;
+
+  if (file && file.contentBase64) {
+    const fileName = file.fileName || 'notes';
+    fileLabel = fileName;
+    const ext = getExtension(fileName);
+    const mimeType = (file.mimeType || '').toLowerCase();
+    const base64 = file.contentBase64.includes(',')
+      ? file.contentBase64.split(',').pop()
+      : file.contentBase64;
+    const buffer = Buffer.from(base64, 'base64');
+
+    if (ext === '.docx' || mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+      const docxText = extractTextFromDocx(buffer);
+      extractedText = [cleanText, docxText].filter(Boolean).join('\n\n');
+    } else if (TEXT_EXTENSIONS.has(ext) || mimeType.startsWith('text/')) {
+      const decoded = buffer.toString('utf8').trim();
+      extractedText = [cleanText, decoded].filter(Boolean).join('\n\n');
+    } else if (ext === '.pdf' || mimeType === 'application/pdf') {
+      inlinePart = { mimeType: 'application/pdf', data: base64 };
+    } else if (IMAGE_MIME_TYPES.has(mimeType) || ['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
+      const normalizedMime = mimeType === 'image/jpg' || ext === '.jpg' || ext === '.jpeg'
+        ? 'image/jpeg'
+        : mimeType || `image/${ext.replace('.', '')}`;
+      inlinePart = { mimeType: normalizedMime, data: base64 };
+    } else {
+      throw new Error(`Unsupported file type "${fileName}". Upload TXT, MD, PDF, DOCX, CSV, JSON, or an image (PNG/JPG/WEBP).`);
+    }
+  }
+
+  return { text: extractedText, inlinePart, fileLabel };
+}
+
+/**
+ * Smart deterministic description generator when no AI API key is configured.
+ */
+function buildFallbackDescription({ moduleTitle, examTitle, notesText }) {
+  const cleanTitle = (moduleTitle || 'this module').trim();
+  const examContext = examTitle ? ` as part of ${examTitle.trim()}` : '';
+
+  // Try to pull a few meaningful lines/headings from notes if available
+  const keywords = [];
+  if (notesText) {
+    const lines = notesText
+      .split(/\r?\n/)
+      .map(l => l.replace(/^[#*\-\d.)\s]+/, '').trim())
+      .filter(l => l.length >= 4 && l.length <= 60);
+    for (const line of lines) {
+      if (!line.toLowerCase().includes(cleanTitle.toLowerCase()) && keywords.length < 4) {
+        keywords.push(line.replace(/[:.]+$/, ''));
+      }
+    }
+  }
+
+  if (keywords.length > 0) {
+    return `Covers ${cleanTitle}${examContext}, focusing on key concepts including ${keywords.join(', ')}. Assesses conceptual understanding and practical application.`;
+  }
+
+  return `Covers core concepts, fundamental principles, and practical applications of ${cleanTitle}${examContext}. Designed to evaluate student comprehension and problem-solving skills.`;
+}
+
+function buildQuestionsPrompt({
+  moduleTitle,
+  counts,
+  marks,
+  wordLimit,
+  difficulty,
+  notesText,
+  hasInlineFile = false
+}) {
+  const mcqCount = Math.max(0, parseInt(counts?.mcq || 0, 10) || 0);
+  const theoryCount = Math.max(0, parseInt(counts?.theory || 0, 10) || 0);
+  const codingCount = Math.max(0, parseInt(counts?.coding || 0, 10) || 0);
+
+  const mcqMarks = Math.max(1, parseInt(marks?.mcq || 2, 10) || 2);
+  const theoryMarks = Math.max(1, parseInt(marks?.theory || 10, 10) || 10);
+  const codingMarks = Math.max(1, parseInt(marks?.coding || 15, 10) || 15);
+  const safeWordLimit = Math.max(20, parseInt(wordLimit || 150, 10) || 150);
+  const safeDifficulty = difficulty || 'Mixed';
+
+  const typeLines = [];
+  if (mcqCount > 0) typeLines.push(`- MCQ questions: ${mcqCount} (marks: ${mcqMarks} each)`);
+  if (theoryCount > 0) typeLines.push(`- Theory questions: ${theoryCount} (marks: ${theoryMarks} each, wordLimit: ${safeWordLimit})`);
+  if (codingCount > 0) typeLines.push(`- Coding questions: ${codingCount} (marks: ${codingMarks} each)`);
+
+  const omittedTypes = [];
+  if (mcqCount === 0) omittedTypes.push('mcq');
+  if (theoryCount === 0) omittedTypes.push('theory');
+  if (codingCount === 0) omittedTypes.push('coding');
+
+  const notesSection = hasInlineFile
+    ? (notesText
+      ? `Use the attached notes file AND these additional notes:\n\n${notesText}`
+      : 'Use the attached notes file strictly as your source material.')
+    : `### My Notes\n${notesText || '[Paste your notes here]'}`;
+
+  return `You are an expert exam question generator for the ExamDesk online examination portal.
+Generate exam questions strictly based ONLY on the provided notes/material.
+
+### Exam Requirements
+- Module Title: ${moduleTitle || 'Untitled Module'}
+- Difficulty Level: ${safeDifficulty}
+${typeLines.join('\n')}
+${omittedTypes.length > 0 ? `\nDo NOT include any questions of type: ${omittedTypes.join(', ')}.` : ''}
+
+### Strict Output Format (valid raw JSON ONLY)
+Output ONLY a single valid JSON object with no markdown prose, no comments, and no trailing commas:
+{
+  "module": {
+    "title": "${(moduleTitle || 'Untitled Module').replace(/"/g, '\\"')}",
+    "questions": [
+      {
+        "type": "mcq",
+        "question": "Clear single-choice question text",
+        "options": ["Option 1", "Option 2", "Option 3", "Option 4"],
+        "correctAnswer": "Exact text matching ONE item from options",
+        "marks": ${mcqMarks}
+      },
+      {
+        "type": "theory",
+        "question": "Clear descriptive question text",
+        "wordLimit": ${safeWordLimit},
+        "marks": ${theoryMarks}
+      },
+      {
+        "type": "coding",
+        "question": "Clear problem statement",
+        "inputDescription": "Expected input format",
+        "outputDescription": "Expected output format",
+        "constraints": "Input constraints",
+        "sampleInput": "Example input",
+        "sampleOutput": "Example output",
+        "marks": ${codingMarks}
+      }
+    ]
+  }
+}
+
+### Strict Validation Rules
+1. Exact total counts MUST match: ${mcqCount} mcq, ${theoryCount} theory, ${codingCount} coding.
+2. "type" must be lowercase: "mcq", "theory", or "coding".
+3. For "mcq": provide exactly 4 unique non-empty strings in "options" WITHOUT "A) / B) / C) / D)" prefixes. "correctAnswer" MUST exactly match one string inside "options". Vary which option is correct.
+4. For "theory": "wordLimit" must be a positive integer (${safeWordLimit}).
+5. For "coding": keep "inputDescription", "outputDescription", "constraints", "sampleInput", and "sampleOutput" as flat top-level keys (NOT nested inside "coding_details"). Fill all 5 with non-empty strings.
+6. "marks" must be a positive integer.
+7. Properly escape quotes and newlines so the output parses with JSON.parse().
+
+${notesSection}`;
+}
+
+async function callGemini({ apiKey, model = 'gemini-2.5-flash', prompt, inlinePart = null, jsonMode = false }) {
+  const resolvedKey = (apiKey || process.env.GEMINI_API_KEY || '').trim();
+  const resolvedModel = (model || process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent?key=${encodeURIComponent(resolvedKey)}`;
+
+  const parts = [{ text: prompt }];
+  if (inlinePart) {
+    parts.push({
+      inline_data: {
+        mime_type: inlinePart.mimeType,
+        data: inlinePart.data
+      }
+    });
+  }
+
+  const body = {
+    contents: [{ parts }],
+    generationConfig: {
+      temperature: jsonMode ? 0.35 : 0.6,
+      ...(jsonMode ? { responseMimeType: 'application/json' } : {})
+    }
+  };
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const msg = data?.error?.message || `Gemini API failed with status ${response.status}`;
+    throw new Error(msg);
+  }
+
+  const text = data?.candidates?.[0]?.content?.parts
+    ?.map(p => p.text || '')
+    .join('')
+    .trim();
+
+  if (!text) {
+    throw new Error('Gemini API returned an empty response.');
+  }
+
+  return text;
+}
+
+async function callOpenAI({ apiKey, model = 'gpt-4o-mini', prompt, jsonMode = false }) {
+  const resolvedKey = (apiKey || process.env.OPENAI_API_KEY || '').trim();
+  const resolvedModel = (model || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim();
+
+  const body = {
+    model: resolvedModel,
+    messages: [{ role: 'user', content: prompt }],
+    temperature: jsonMode ? 0.35 : 0.6,
+    ...(jsonMode ? { response_format: { type: 'json_object' } } : {})
+  };
+
+  const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${resolvedKey}`
+    },
+    body: JSON.stringify(body)
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const msg = data?.error?.message || `OpenAI API failed with status ${response.status}`;
+    throw new Error(msg);
+  }
+
+  const text = data?.choices?.[0]?.message?.content?.trim();
+  if (!text) {
+    throw new Error('OpenAI API returned an empty response.');
+  }
+  return text;
+}
+
+function stripJsonFences(rawText) {
+  const trimmed = rawText.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  return fenced ? fenced[1].trim() : trimmed;
+}
+
+function normalizeQuestion(q, defaultMarks, defaultWordLimit) {
+  if (!q || typeof q !== 'object') return q;
+  const type = String(q.type || '').toLowerCase().trim();
+  const base = {
+    type,
+    question: typeof q.question === 'string' ? q.question.trim() : '',
+    marks: Math.max(1, parseInt(q.marks || defaultMarks[type] || 1, 10) || 1)
+  };
+
+  if (type === 'theory') {
+    base.wordLimit = Math.max(20, parseInt(q.wordLimit || q.word_limit || defaultWordLimit || 150, 10) || 150);
+  } else if (type === 'mcq') {
+    base.options = Array.isArray(q.options) ? q.options.map(o => String(o).trim()).filter(Boolean) : [];
+    const ans = q.correctAnswer ?? q.correct_answer ?? '';
+    base.correctAnswer = String(ans).trim();
+  } else if (type === 'coding') {
+    const nested = q.codingDetails || q.coding_details || {};
+    base.inputDescription = String(q.inputDescription ?? nested.inputDescription ?? '').trim();
+    base.outputDescription = String(q.outputDescription ?? nested.outputDescription ?? '').trim();
+    base.constraints = String(q.constraints ?? nested.constraints ?? '').trim();
+    base.sampleInput = String(q.sampleInput ?? nested.sampleInput ?? '').trim();
+    base.sampleOutput = String(q.sampleOutput ?? nested.sampleOutput ?? '').trim();
+  }
+
+  return base;
+}
+
+async function generateModuleDescription({ moduleTitle, examTitle = '', notesText = '', file = null }) {
+  if (!moduleTitle || !moduleTitle.trim()) {
+    throw new Error('Please enter a module title first.');
+  }
+
+  const status = await getEffectiveAIConfig();
+  let extracted = { text: notesText || '', inlinePart: null };
+  if (file || notesText) {
+    try {
+      extracted = extractNotesPayload({ notesText, file });
+    } catch {
+      extracted = { text: notesText || '', inlinePart: null };
+    }
+  }
+
+  if (!status.configured) {
+    return {
+      description: buildFallbackDescription({ moduleTitle, examTitle, notesText: extracted.text }),
+      source: 'template',
+      aiConfigured: false
+    };
+  }
+
+  const prompt = `Write a concise, clear 1-2 sentence academic description for an exam module.
+- Exam Title: ${examTitle || 'Online Examination'}
+- Module Title: ${moduleTitle.trim()}
+${extracted.text ? `- Notes excerpt:\n${extracted.text.slice(0, 2500)}` : ''}
+
+Rules:
+- Plain text only (no quotes, no markdown, no bullet points).
+- Maximum 40 words.
+- Clearly summarize the key topics and skills assessed.`;
+
+  try {
+    const description = status.provider === 'gemini'
+      ? await callGemini({ apiKey: status.apiKey, model: status.model, prompt, inlinePart: extracted.inlinePart, jsonMode: false })
+      : await callOpenAI({ apiKey: status.apiKey, model: status.model, prompt, jsonMode: false });
+
+    return {
+      description: description.replace(/^["']|["']$/g, '').trim(),
+      source: 'ai',
+      provider: status.provider,
+      aiConfigured: true
+    };
+  } catch (err) {
+    console.warn('AI description fallback:', err.message);
+    return {
+      description: buildFallbackDescription({ moduleTitle, examTitle, notesText: extracted.text }),
+      source: 'template',
+      aiConfigured: true,
+      warning: err.message
+    };
+  }
+}
+
+async function generateQuestionsFromNotes({
+  moduleTitle,
+  notesText = '',
+  file = null,
+  counts = {},
+  marks = {},
+  wordLimit = 150,
+  difficulty = 'Mixed'
+}) {
+  const mcqCount = Math.max(0, parseInt(counts.mcq || 0, 10) || 0);
+  const theoryCount = Math.max(0, parseInt(counts.theory || 0, 10) || 0);
+  const codingCount = Math.max(0, parseInt(counts.coding || 0, 10) || 0);
+
+  if (mcqCount + theoryCount + codingCount === 0) {
+    throw new Error('Please request at least 1 question (MCQ, Theory, or Coding).');
+  }
+
+  const extracted = extractNotesPayload({ notesText, file });
+  if (!extracted.text && !extracted.inlinePart) {
+    throw new Error('Please upload a notes file or paste your notes text first.');
+  }
+
+  const prompt = buildQuestionsPrompt({
+    moduleTitle,
+    counts: { mcq: mcqCount, theory: theoryCount, coding: codingCount },
+    marks,
+    wordLimit,
+    difficulty,
+    notesText: extracted.text,
+    hasInlineFile: Boolean(extracted.inlinePart)
+  });
+
+  const status = await getEffectiveAIConfig();
+  if (!status.configured) {
+    return {
+      aiConfigured: false,
+      provider: null,
+      prompt,
+      extractedTextPreview: extracted.text ? extracted.text.slice(0, 400) : null,
+      fileLabel: extracted.fileLabel,
+      hasInlineFile: Boolean(extracted.inlinePart),
+      message: 'No AI API key is configured yet. Open Admin Settings to paste your Gemini (recommended) or OpenAI API key for 1-click generation, or copy the prompt below.'
+    };
+  }
+
+  if (extracted.inlinePart && status.provider === 'openai') {
+    return {
+      aiConfigured: false,
+      provider: status.provider,
+      prompt,
+      fileLabel: extracted.fileLabel,
+      hasInlineFile: true,
+      message: 'PDF and image note files require a Gemini API key (configured in Admin Settings). For OpenAI, upload a .txt, .md, or .docx file or paste the notes text.'
+    };
+  }
+
+  const rawResponse = status.provider === 'gemini'
+    ? await callGemini({ apiKey: status.apiKey, model: status.model, prompt, inlinePart: extracted.inlinePart, jsonMode: true })
+    : await callOpenAI({ apiKey: status.apiKey, model: status.model, prompt, jsonMode: true });
+
+  let parsed;
+  try {
+    parsed = JSON.parse(stripJsonFences(rawResponse));
+  } catch (err) {
+    throw new Error(`AI returned invalid JSON: ${err.message}`);
+  }
+
+  const rawList = parsed?.module?.questions || parsed?.questions || (Array.isArray(parsed) ? parsed : []);
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    throw new Error('AI returned 0 questions. Please try again with more detailed notes.');
+  }
+
+  const defaultMarks = {
+    mcq: Math.max(1, parseInt(marks.mcq || 2, 10) || 2),
+    theory: Math.max(1, parseInt(marks.theory || 10, 10) || 10),
+    coding: Math.max(1, parseInt(marks.coding || 15, 10) || 15)
+  };
+
+  const normalized = rawList.map(q => normalizeQuestion(q, defaultMarks, wordLimit));
+  const validQuestions = [];
+  const validationWarnings = [];
+
+  normalized.forEach((q, idx) => {
+    const errs = validateQuestion(q, idx);
+    if (errs.length === 0) {
+      validQuestions.push(q);
+    } else {
+      validationWarnings.push(...errs);
+    }
+  });
+
+  if (validQuestions.length === 0) {
+    throw new Error(`Generated questions failed validation: ${validationWarnings.join(' | ')}`);
+  }
+
+  const summary = {
+    total: validQuestions.length,
+    mcq: validQuestions.filter(q => q.type === 'mcq').length,
+    theory: validQuestions.filter(q => q.type === 'theory').length,
+    coding: validQuestions.filter(q => q.type === 'coding').length,
+    totalMarks: validQuestions.reduce((sum, q) => sum + q.marks, 0)
+  };
+
+  const formattedJson = JSON.stringify({
+    module: {
+      title: moduleTitle || 'Generated Module',
+      questions: validQuestions
+    }
+  }, null, 2);
+
+  return {
+    aiConfigured: true,
+    provider: status.provider,
+    model: status.model,
+    questions: validQuestions,
+    summary,
+    rawJson: formattedJson,
+    warnings: validationWarnings
+  };
+}
+
+async function testAIConnection({ provider, apiKey, model } = {}) {
+  const effective = await getEffectiveAIConfig();
+  const targetProvider = provider || effective.provider || 'gemini';
+  const targetKey = (apiKey && apiKey.trim()) ? apiKey.trim() : effective.apiKey;
+  const targetModel = (model && model.trim())
+    ? model.trim()
+    : (targetProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash');
+
+  if (!targetKey) {
+    throw new Error(`No ${targetProvider === 'gemini' ? 'Gemini' : 'OpenAI'} API key provided or saved yet.`);
+  }
+
+  const reply = targetProvider === 'gemini'
+    ? await callGemini({ apiKey: targetKey, model: targetModel, prompt: 'Reply with only the word OK.', jsonMode: false })
+    : await callOpenAI({ apiKey: targetKey, model: targetModel, prompt: 'Reply with only the word OK.', jsonMode: false });
+
+  return {
+    success: true,
+    provider: targetProvider,
+    model: targetModel,
+    reply: reply.slice(0, 60)
+  };
+}
+
+module.exports = {
+  getAIStatus,
+  generateModuleDescription,
+  generateQuestionsFromNotes,
+  testAIConnection
+};
