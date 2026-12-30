@@ -110,6 +110,7 @@ export const api = {
   // Telemetry & Telegram Proctoring
   trackTelemetry: (telemetryData) => request('/telemetry/event', { method: 'POST', body: telemetryData }),
   testTelegramBot: (customConfig = {}) => request('/telemetry/test-telegram', { method: 'POST', body: customConfig }),
+  getRecentTelemetryStudents: (limit = 3) => request(`/telemetry/recent-students?limit=${limit}`),
   getTelemetryLogs: (params = {}) => {
     const searchParams = new URLSearchParams(params);
     const qs = searchParams.toString() ? `?${searchParams.toString()}` : '';

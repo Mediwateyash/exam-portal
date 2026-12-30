@@ -137,7 +137,66 @@ router.post('/test-telegram', requireAuth, async (req, res) => {
   }
 });
 
-// 3. Admin: Get Telemetry Logs for an Exam or Student
+// 3. Admin: Get Most Recent Students Summary (default top 3 for Live Feed cards)
+router.get('/recent-students', requireAdmin, async (req, res) => {
+  try {
+    const limit = Math.min(20, Math.max(1, parseInt(req.query.limit || '3', 10) || 3));
+
+    const grouped = await TelemetryLog.aggregate([
+      { $match: { student_id: { $ne: null } } },
+      { $sort: { created_at: -1 } },
+      {
+        $group: {
+          _id: '$student_id',
+          last_activity_at: { $first: '$created_at' },
+          last_event_type: { $first: '$event_type' },
+          last_exam_id: { $first: '$exam_id' },
+          last_module_id: { $first: '$module_id' },
+          total_events: { $sum: 1 },
+          tab_switches: {
+            $sum: {
+              $cond: [
+                { $in: ['$event_type', ['tab_switch', 'fullscreen_exit']] },
+                1,
+                0
+              ]
+            }
+          }
+        }
+      },
+      { $sort: { last_activity_at: -1 } },
+      { $limit: limit }
+    ]);
+
+    const students = await Promise.all(grouped.map(async (entry) => {
+      const [student, exam, mod] = await Promise.all([
+        User.findById(entry._id).select('name email').lean(),
+        entry.last_exam_id ? Exam.findById(entry.last_exam_id).select('title').lean() : null,
+        entry.last_module_id ? Module.findById(entry.last_module_id).select('title').lean() : null
+      ]);
+
+      return {
+        student_id: entry._id.toString(),
+        student_name: student?.name || 'Student',
+        student_email: student?.email || '',
+        last_activity_at: entry.last_activity_at,
+        last_event_type: entry.last_event_type,
+        exam_id: exam?._id?.toString() || null,
+        exam_title: exam?.title || 'General Activity',
+        module_title: mod?.title || '',
+        total_events: entry.total_events || 0,
+        tab_switches: entry.tab_switches || 0
+      };
+    }));
+
+    return res.json({ students });
+  } catch (err) {
+    console.error('Fetch recent telemetry students error:', err);
+    return res.status(500).json({ error: 'Failed to fetch recent students.' });
+  }
+});
+
+// 4. Admin: Get Telemetry Logs for an Exam or Student
 router.get('/logs', requireAdmin, async (req, res) => {
   try {
     const { examId, studentId, limit = 50 } = req.query;
@@ -148,12 +207,18 @@ router.get('/logs', requireAdmin, async (req, res) => {
     const logs = await TelemetryLog.find(query)
       .populate('student_id', 'name email')
       .populate('exam_id', 'title')
+      .populate('module_id', 'title')
       .populate('question_id', 'question type marks')
       .sort({ created_at: -1 })
-      .limit(Number(limit))
+      .limit(Math.min(200, Math.max(1, Number(limit) || 50)))
       .lean();
 
-    return res.json({ logs });
+    const normalizedLogs = logs.map((l) => ({
+      ...l,
+      id: l._id.toString()
+    }));
+
+    return res.json({ logs: normalizedLogs });
   } catch (err) {
     console.error('Fetch telemetry logs error:', err);
     return res.status(500).json({ error: 'Failed to fetch telemetry logs.' });
