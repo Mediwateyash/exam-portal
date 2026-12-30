@@ -17,21 +17,34 @@ async function request(endpoint, options = {}) {
     config.body = JSON.stringify(options.body);
   }
 
-  try {
-    const res = await fetch(`${API_BASE}${endpoint}`, config);
-    const data = await res.json().catch(() => ({}));
+  const maxNetworkRetries = 2;
+  for (let attempt = 0; attempt <= maxNetworkRetries; attempt++) {
+    try {
+      const res = await fetch(`${API_BASE}${endpoint}`, config);
+      const data = await res.json().catch(() => ({}));
 
-    if (!res.ok) {
-      const errorMsg = data.error || data.message || `Request failed with status ${res.status}`;
-      const err = new Error(errorMsg);
-      err.status = res.status;
-      err.details = data.details || [];
+      if (!res.ok) {
+        const errorMsg = data.error || data.message || `Request failed with status ${res.status}`;
+        const err = new Error(errorMsg);
+        err.status = res.status;
+        err.details = data.details || [];
+        err.submissionId = data.submissionId;
+        err.moduleAlreadySubmitted = data.moduleAlreadySubmitted;
+        throw err;
+      }
+
+      return data;
+    } catch (err) {
+      const isNetworkError = err?.name === 'TypeError' && /fetch|network/i.test(err?.message || '');
+      if (isNetworkError && attempt < maxNetworkRetries) {
+        await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+        continue;
+      }
+      if (isNetworkError) {
+        throw new Error('Could not reach the server (connection dropped or server is waking up). Please wait a few seconds and try again.');
+      }
       throw err;
     }
-
-    return data;
-  } catch (err) {
-    throw err;
   }
 }
 
@@ -87,7 +100,8 @@ export const api = {
     return request(`/submissions${queryString}`);
   },
   getSubmissionDetails: (id) => request(`/submissions/${id}`),
-  evaluateSubmission: (id, evaluations) => request(`/submissions/${id}/evaluate`, { method: 'POST', body: { evaluations } }),
+  evaluateSubmission: (id, evaluations, moduleId = null) =>
+    request(`/submissions/${id}/evaluate`, { method: 'POST', body: { evaluations, ...(moduleId ? { moduleId } : {}) } }),
 
   // Results (Student)
   getStudentResults: () => request('/results'),

@@ -59,6 +59,17 @@ router.get('/', requireStudent, async (req, res) => {
           }
         });
         const cm = completedMap[mId] || null;
+        const isSubmitted = Boolean(cm) || Boolean(s.submitted_at);
+        let hasPendingEval = false;
+        mQs.forEach(q => {
+          const sa = answersMap[q._id.toString()];
+          if ((q.type === 'theory' || q.type === 'coding') && (!sa || !sa.is_evaluated)) {
+            hasPendingEval = true;
+          }
+        });
+        const modStatus = !isSubmitted
+          ? 'not_started'
+          : (cm?.status === 'graded' || !hasPendingEval ? 'graded' : 'submitted');
         return {
           module_id: mId,
           module_number: m.order_num || (idx + 1),
@@ -68,7 +79,8 @@ router.get('/', requireStudent, async (req, res) => {
           percentage: mTotal > 0 ? parseFloat(((mScore / mTotal) * 100).toFixed(2)) : 0,
           answered_count: mAnswered,
           total_questions: mQs.length,
-          is_submitted: Boolean(cm) || Boolean(s.submitted_at),
+          is_submitted: isSubmitted,
+          status: modStatus,
           submitted_at: cm?.submitted_at || s.submitted_at || null
         };
       });
@@ -187,6 +199,9 @@ router.get('/:submissionId', requireStudent, async (req, res) => {
 
       const cm = completedMap[mId] || null;
       const isSubmitted = Boolean(cm) || Boolean(submission.submitted_at);
+      const modStatus = !isSubmitted
+        ? 'not_started'
+        : (cm?.status === 'graded' || !hasPendingEval ? 'graded' : 'submitted');
       return {
         module_id: mId,
         module_number: m.order_num || (idx + 1),
@@ -201,7 +216,7 @@ router.get('/:submissionId', requireStudent, async (req, res) => {
         theory_count: mQs.filter(q => q.type === 'theory').length,
         coding_count: mQs.filter(q => q.type === 'coding').length,
         is_submitted: isSubmitted,
-        status: !isSubmitted ? 'not_started' : (hasPendingEval ? 'submitted' : 'graded'),
+        status: modStatus,
         submitted_at: cm?.submitted_at || (submission.submitted_at || null)
       };
     });

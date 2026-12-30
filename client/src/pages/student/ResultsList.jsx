@@ -222,24 +222,33 @@ export default function ResultsList() {
                     borderTop: '1px solid #f1f5f9',
                     paddingTop: '0.75rem'
                   }}>
-                    {moduleResults.map((mr) => (
-                      <Link
-                        key={mr.module_id}
-                        to={`/student/results/${res.submission_id}?moduleId=${mr.module_id}`}
-                        style={{
-                          textDecoration: 'none',
-                          fontSize: '0.75rem',
-                          fontWeight: '600',
-                          padding: '0.3rem 0.65rem',
-                          borderRadius: '6px',
-                          background: mr.is_submitted ? '#f8fafc' : '#ffffff',
-                          border: `1px solid ${mr.is_submitted ? '#bfdbfe' : '#e2e8f0'}`,
-                          color: mr.is_submitted ? '#1e3a8a' : '#64748b'
-                        }}
-                      >
-                        M{mr.module_number}: {mr.title} — <strong>{mr.is_submitted ? `${mr.score}/${mr.total_marks} (${mr.percentage}%)` : 'Pending'}</strong>
-                      </Link>
-                    ))}
+                    {moduleResults.map((mr) => {
+                      const chipBg = mr.status === 'graded' ? '#ecfdf5' : mr.status === 'submitted' ? '#fffbeb' : '#ffffff';
+                      const chipBorder = mr.status === 'graded' ? '#a7f3d0' : mr.status === 'submitted' ? '#fde68a' : '#e2e8f0';
+                      const chipColor = mr.status === 'graded' ? '#047857' : mr.status === 'submitted' ? '#b45309' : '#64748b';
+                      return (
+                        <Link
+                          key={mr.module_id}
+                          to={`/student/results/${res.submission_id}?moduleId=${mr.module_id}`}
+                          style={{
+                            textDecoration: 'none',
+                            fontSize: '0.75rem',
+                            fontWeight: '600',
+                            padding: '0.3rem 0.65rem',
+                            borderRadius: '6px',
+                            background: chipBg,
+                            border: `1px solid ${chipBorder}`,
+                            color: chipColor
+                          }}
+                        >
+                          M{mr.module_number}: {mr.title} — <strong>
+                            {mr.is_submitted
+                              ? `${mr.score}/${mr.total_marks} (${mr.status === 'graded' ? `${mr.percentage}% ✓` : 'Under Review'})`
+                              : 'Pending'}
+                          </strong>
+                        </Link>
+                      );
+                    })}
                   </div>
                 )}
               </div>

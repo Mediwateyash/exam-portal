@@ -39,7 +39,8 @@ export default function SubmissionsList() {
   }, [examIdParam]);
 
   const filtered = submissions.filter((sub) => {
-    if (filterStatus !== 'all' && sub.status !== filterStatus) return false;
+    if (filterStatus === 'submitted' && !(sub.pending_modules_count > 0 || sub.status === 'submitted')) return false;
+    if (filterStatus === 'graded' && !(sub.pending_modules_count === 0 && (sub.status === 'graded' || sub.completed_modules_count > 0))) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       return (
@@ -170,7 +171,9 @@ export default function SubmissionsList() {
             </thead>
             <tbody>
               {filtered.map((sub) => {
-                const isNeedsEval = sub.status === 'submitted' || sub.pending_manual_eval > 0;
+                const isNeedsEval = sub.pending_modules_count > 0 || sub.status === 'submitted';
+                const moduleResults = sub.module_results || [];
+                const isPartial = sub.is_fully_submitted === false && sub.total_modules_count > 0;
 
                 return (
                   <tr key={sub.submission_id}>
@@ -181,17 +184,46 @@ export default function SubmissionsList() {
 
                     <td>
                       <div style={{ fontWeight: '600', color: '#1e293b' }}>{sub.exam_title}</div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                        {sub.answered_count} of {sub.total_questions} questions answered
+                      <div style={{ fontSize: '0.75rem', color: '#64748b', marginBottom: moduleResults.length > 0 ? '0.4rem' : 0 }}>
+                        {sub.completed_modules_count || 0}/{sub.total_modules_count || 0} modules submitted • {sub.answered_count} of {sub.total_questions} Qs
                       </div>
+                      {moduleResults.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+                          {moduleResults.map((mr) => {
+                            const chipBg = mr.status === 'graded' ? '#ecfdf5' : mr.status === 'submitted' ? '#fffbeb' : '#f8fafc';
+                            const chipBorder = mr.status === 'graded' ? '#a7f3d0' : mr.status === 'submitted' ? '#fde68a' : '#e2e8f0';
+                            const chipColor = mr.status === 'graded' ? '#047857' : mr.status === 'submitted' ? '#b45309' : '#64748b';
+                            return (
+                              <Link
+                                key={mr.module_id}
+                                to={`/admin/submissions/${sub.submission_id}/evaluate?moduleId=${mr.module_id}`}
+                                style={{
+                                  textDecoration: 'none',
+                                  fontSize: '0.68rem',
+                                  fontWeight: '700',
+                                  padding: '0.18rem 0.45rem',
+                                  borderRadius: '5px',
+                                  background: chipBg,
+                                  border: `1px solid ${chipBorder}`,
+                                  color: chipColor,
+                                  whiteSpace: 'nowrap'
+                                }}
+                                title={`${mr.title} (${mr.status === 'graded' ? 'Graded' : mr.status === 'submitted' ? 'Pending Review' : 'Not Submitted'})`}
+                              >
+                                M{mr.module_number}: {mr.is_submitted ? `${mr.score}/${mr.total_marks} ${mr.status === 'graded' ? '✓' : '⏳'}` : '—'}
+                              </Link>
+                            );
+                          })}
+                        </div>
+                      )}
                     </td>
 
                     <td>
                       <div style={{ fontSize: '0.875rem', color: '#334155' }}>
-                        {new Date(sub.submitted_at).toLocaleDateString()}
+                        {sub.submitted_at ? new Date(sub.submitted_at).toLocaleDateString() : '—'}
                       </div>
                       <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
-                        {new Date(sub.submitted_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {sub.submitted_at ? new Date(sub.submitted_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
                       </div>
                     </td>
 
@@ -202,16 +234,24 @@ export default function SubmissionsList() {
                     </td>
 
                     <td>
-                      <div style={{ fontWeight: '700', color: sub.score >= sub.passing_marks ? '#059669' : '#b91c1c' }}>
+                      <div style={{ fontWeight: '700', color: isPartial ? '#2563eb' : sub.score >= sub.passing_marks ? '#059669' : '#b91c1c' }}>
                         {sub.percentage}%
                       </div>
                     </td>
 
                     <td>
                       <span className={`badge ${
-                        sub.status === 'graded' ? 'badge-success' : 'badge-warning'
+                        isNeedsEval
+                          ? 'badge-warning'
+                          : isPartial
+                            ? 'badge-primary'
+                            : 'badge-success'
                       }`}>
-                        {sub.status === 'graded' ? 'Graded' : 'Pending Evaluation'}
+                        {isNeedsEval
+                          ? `${sub.pending_modules_count || 1} Mod Pending`
+                          : isPartial
+                            ? `${sub.completed_modules_count}/${sub.total_modules_count} Graded`
+                            : 'Graded'}
                       </span>
                     </td>
 
